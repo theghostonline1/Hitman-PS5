@@ -1,0 +1,353 @@
+// Builds the PS5 dynamic resources package on the console itself (port of
+// release/backend/build-ps5-package.mjs, which needed a PC). The game loads
+// [assembly:/repository/pro.repo](fullgame,dynamic).ps5_repo from the package it downloads and goes
+// offline without it; no PS5 game package contains that resource, so it is made from the console's
+// own base repository plus Peacock's H3 package. Reads only the ranges it needs from chunk0.rpkg
+// (30 GB) and its patches. Rebuilt when the game files or Peacock's inputs change.
+// Loaded after node-modules.js, before chunk0.js. Exposes globalThis.__ps5pkg.ensure().
+"use strict";
+(function () {
+  const fs = require("fs");
+  const path = require("path");
+  const { createHash } = require("crypto");
+  const { crc32 } = require("zlib");
+
+  const TITLE = "PPSA16387";
+  const BUILDER_VERSION = 1;
+  const XOR_KEY = [0xdc, 0x45, 0xa6, 0x9c, 0xd3, 0x72, 0x4c, 0xab];
+  const MASK56 = 0x00ffffffffffffffn;
+  const runtimeId = (p) => createHash("md5").update(p.toLowerCase()).digest().readBigUInt64BE(0) & MASK56;
+  const hex = (h) => h.toString(16).toUpperCase().padStart(16, "0");
+  const BASE_REPO = runtimeId("[assembly:/repository/pro.repo].ps5_repo");
+  const DYNAMIC_REPO = runtimeId("[assembly:/repository/pro.repo](fullgame,dynamic).ps5_repo");
+  const REKEY_PATHS = [
+    "[assembly:/localization/hitman6/conversations/ui/pro/menutext_drp.sweetmenutext].{}_localized-textlist",
+    "[assembly:/_pro/online/default/cloudstorage/resources/pages/common/views/debriefing/" +
+      "debriefingfailedbuttons.json].{}_json",
+  ];
+  const REKEY = new Map(REKEY_PATHS.map((p) => [runtimeId(p.replace("{}", "pc")), [runtimeId(p.replace("{}", "ps5")), p.replace("{}", "ps5")]]));
+
+  const log = (msg) => { try { __host.print("[ps5pkg] " + msg); } catch (_) {} };
+
+  function readRange(src, start, length) {
+    const fd = fs.openSync(src, "r");
+    try {
+      const b = Buffer.alloc(length);
+      const n = fs.readSync(fd, b, 0, length, start);
+      if (n !== length) throw new Error(`${src}: short read at ${start} (${n} of ${length} bytes)`);
+      return b;
+    } finally { fs.closeSync(fd); }
+  }
+
+  const isPatch = (src) => /patch/i.test(src.split("/").pop());
+
+  function parseHeader(head, patch = false) {
+    const magic = head.subarray(0, 4).toString("latin1");
+    const off = magic === "2KPR" ? 13 : magic === "GKPR" ? 4 : -1;
+    if (off < 0) throw new Error("not an RPKG");
+    const deletions = patch ? head.readUInt32LE(off + 12) : 0;
+    return [off + 12 + (patch ? 4 + 8 * deletions : 0), head.readUInt32LE(off), head.readUInt32LE(off + 4), head.readUInt32LE(off + 8), deletions];
+  }
+
+  function parseTableEntry(table, off) {
+    const rtype = Buffer.from(table.subarray(off, off + 4)).reverse().toString("latin1");
+    const refSize = table.readUInt32LE(off + 4);
+    const size = table.readUInt32LE(off + 12);
+    const end = off + 24 + refSize;
+    const refs = refSize ? table.readUInt32LE(off + 24) & 0x3fffffff : 0;
+    return [{ type: rtype, raw: Buffer.from(table.subarray(off, end)), size, refs }, end];
+  }
+
+  function lz4Decompress(src, size) {
+    if (__host.lz4) {
+      const r = __host.lz4(src, size);
+      if (!r) throw new Error(`lz4: data does not decode to ${size} bytes`);
+      return Buffer.from(r.buffer, r.byteOffset, r.length);
+    }
+    const out = Buffer.alloc(size);
+    let i = 0, o = 0;
+    while (i < src.length) {
+      const token = src[i++];
+      let lit = token >> 4;
+      if (lit === 15) for (let b = 255; b === 255;) lit += b = src[i++];
+      src.copy(out, o, i, i + lit);
+      i += lit; o += lit;
+      if (i >= src.length) break;
+      const offset = src[i] | (src[i + 1] << 8);
+      i += 2;
+      let match = (token & 15) + 4;
+      if ((token & 15) === 15) for (let b = 255; b === 255;) match += b = src[i++];
+      const start = o - offset;
+      if (offset === 0 || start < 0) throw new Error("bad lz4 offset");
+      for (let k = 0; k < match; k++) out[o++] = out[start + k];
+    }
+    if (o !== size) throw new Error(`lz4: got ${o} bytes, expected ${size}`);
+    return out;
+  }
+
+  let indexCache = new Map();
+  function loadIndex(src) {
+    if (!indexCache.has(src)) {
+      const [indexAt, count, indexSize, tableSize, deletions] = parseHeader(readRange(src, 0, 64), isPatch(src));
+      const deleted = new Set();
+      if (deletions) {
+        const d = readRange(src, indexAt - 8 * deletions, 8 * deletions);
+        for (let i = 0; i < deletions; i++) deleted.add(d.readBigUInt64LE(i * 8));
+      }
+      const index = readRange(src, indexAt, indexSize);
+      // 20-byte entries = 5 uint32: id (lo, hi), data offset (lo, hi), size. Scanning the id halves
+      // as uint32 is much faster than a BigInt per entry over chunk0's index.
+      const words = new Uint32Array(index.buffer.slice(index.byteOffset, index.byteOffset + count * 20));
+      indexCache.set(src, { indexAt, count, indexSize, tableSize, deleted, index, words });
+    }
+    return indexCache.get(src);
+  }
+
+  function findEntry(src, wanted) {
+    const { count, words } = loadIndex(src);
+    const lo = Number(wanted & 0xffffffffn), hi = Number(wanted >> 32n);
+    for (let i = 0, w = 0; i < count; i++, w += 5) if (words[w] === lo && words[w + 1] === hi) return i;
+    return -1;
+  }
+
+  function contains(src, wanted) { return findEntry(src, wanted) >= 0; }
+
+  // chunk0.rpkg and its patches next to it, newest first: a game update replaces resources through
+  // the patches, so the newest one holding an id has the current copy.
+  function gameSources(chunk0) {
+    const found = [chunk0];
+    const base = chunk0.replace(/\.rpkg$/, "");
+    for (let n = 1; fs.existsSync(`${base}patch${n}.rpkg`); n++) found.push(`${base}patch${n}.rpkg`);
+    return found.reverse();
+  }
+
+  function resolve(sources, wanted) {
+    for (const src of sources) {
+      if (contains(src, wanted)) return src;
+      if (loadIndex(src).deleted.has(wanted)) return undefined;
+    }
+    return undefined;
+  }
+
+  function extract(src, wanted) {
+    const { indexAt, indexSize, tableSize, index } = loadIndex(src);
+    let dataOff = 0, dsize = 0;
+    const pos = findEntry(src, wanted);
+    if (pos >= 0) { dataOff = Number(index.readBigUInt64LE(pos * 20 + 8)); dsize = index.readUInt32LE(pos * 20 + 16); }
+    if (pos < 0) throw new Error(`${hex(wanted)} is not in ${src}`);
+    const packed = dsize & 0x3fffffff;
+    const xored = (dsize & 0x80000000) !== 0;
+    const table = readRange(src, indexAt + indexSize, tableSize);
+    let off = 0;
+    for (let i = 0; i < pos; i++) off += 24 + table.readUInt32LE(off + 4);  // skip to entry pos
+    const [entry] = parseTableEntry(table, off);
+    const stored = Buffer.from(readRange(src, dataOff, packed || entry.size));
+    if (xored) for (let k = 0; k < stored.length; k++) stored[k] ^= XOR_KEY[k % 8];
+    return [entry, packed ? lz4Decompress(stored, entry.size) : stored];
+  }
+
+  function readPackage(p) {
+    const blob = fs.readFileSync(p);
+    const [indexAt, count, indexSize, tableSize] = parseHeader(blob.subarray(0, 64));
+    const table = blob.subarray(indexAt + indexSize, indexAt + indexSize + tableSize);
+    const out = [];
+    let toff = 0;
+    for (let i = 0; i < count; i++) {
+      const q = indexAt + i * 20;
+      const hash = blob.readBigUInt64LE(q);
+      const doff = Number(blob.readBigUInt64LE(q + 8));
+      const sizeField = blob.readUInt32LE(q + 16);
+      let entry;
+      [entry, toff] = parseTableEntry(table, toff);
+      const n = sizeField & 0x3fffffff;
+      out.push({ hash, sizeField, stored: Buffer.from(blob.subarray(doff, doff + (n || entry.size))), raw: entry.raw, type: entry.type });
+    }
+    return out;
+  }
+
+  function writePackage(p, resources) {
+    const indexSize = 20 * resources.length;
+    const table = Buffer.concat(resources.map((r) => r.raw));
+    const dataAt = 25 + indexSize + table.length;
+    const index = Buffer.alloc(indexSize);
+    let dataLen = 0;
+    resources.forEach((r, i) => {
+      index.writeBigUInt64LE(r.hash, i * 20);
+      index.writeBigUInt64LE(BigInt(dataAt + dataLen), i * 20 + 8);
+      index.writeUInt32LE(r.sizeField >>> 0, i * 20 + 16);
+      dataLen += r.stored.length;
+    });
+    const head = Buffer.alloc(25);
+    head.write("2KPR", 0, "latin1");
+    head.writeUInt32LE(1, 4);
+    head.write("xx", 11, "latin1");
+    head.writeUInt32LE(resources.length, 13);
+    head.writeUInt32LE(indexSize, 17);
+    head.writeUInt32LE(table.length, 21);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p + ".tmp", Buffer.concat([head, index, table, ...resources.map((r) => r.stored)]));
+    fs.renameSync(p + ".tmp", p);
+  }
+
+  const LOCR_KEY = [0x53527737, 0x7506499e, 0xbd39aee3, 0xa59e7268];
+  const LANGS = ["xx", "en", "fr", "it", "de", "es", "ru", "cn", "tc", "jp"];
+  const LANG_NAMES = { en: "english", fr: "french", it: "italian", de: "german", es: "spanish", ru: "russian", cn: "chineseSimplified", tc: "chineseTraditional", jp: "japanese" };
+
+  function xteaEncrypt(bytes) {
+    const b = Buffer.alloc(Math.ceil(bytes.length / 8) * 8);
+    bytes.copy(b);
+    for (let i = 0; i < b.length; i += 8) {
+      let v0 = b.readUInt32LE(i), v1 = b.readUInt32LE(i + 4), s = 0;
+      for (let r = 0; r < 32; r++) {
+        v0 = (v0 + ((((v1 << 4) ^ (v1 >>> 5)) + v1) ^ (s + LOCR_KEY[s & 3]))) >>> 0;
+        s = (s + 0x9e3779b9) >>> 0;
+        v1 = (v1 + ((((v0 << 4) ^ (v0 >>> 5)) + v0) ^ (s + LOCR_KEY[(s >>> 11) & 3]))) >>> 0;
+      }
+      b.writeUInt32LE(v0, i); b.writeUInt32LE(v1, i + 4);
+    }
+    return b;
+  }
+
+  const keyHash = (k) => crc32(Buffer.from(k.toUpperCase()));
+
+  function encodeLocr(langs) {
+    const sections = langs.map(([, items]) => {
+      const parts = [Buffer.alloc(4)];
+      parts[0].writeUInt32LE(items.length);
+      for (const [h, text] of items) {
+        const enc = xteaEncrypt(Buffer.from(text, "utf8"));
+        const hd = Buffer.alloc(8);
+        hd.writeUInt32LE(h, 0); hd.writeUInt32LE(enc.length, 4);
+        parts.push(hd, enc, Buffer.alloc(1));
+      }
+      return Buffer.concat(parts);
+    });
+    const head = Buffer.alloc(1 + 4 * sections.length);
+    let offset = head.length;
+    sections.forEach((sct, i) => { head.writeUInt32LE(offset, 1 + 4 * i); offset += sct.length; });
+    return Buffer.concat([head, ...sections]);
+  }
+
+  function buildLocr(locale, extraStrings) {
+    const langs = [["xx", [[keyHash("UI_DRP_001"), "UI_DRP_001"]]]];
+    for (const lang of LANGS.slice(1)) {
+      const items = Object.entries(locale[LANG_NAMES[lang]]).map(([k, v]) => [keyHash(k), v]);
+      const seen = new Set(items.map(([h]) => h));
+      for (const [k, v] of Object.entries(extraStrings)) {
+        const h = keyHash(k);
+        if (!seen.has(h)) { items.push([h, v]); seen.add(h); }
+      }
+      langs.push([lang, items]);
+    }
+    return encodeLocr(langs);
+  }
+
+  function buildPs5Package({ chunk0, out, resources }) {
+    indexCache = new Map();
+    const sources = gameSources(chunk0);
+    log(`game packages: ${sources.map((x) => x.split("/").pop()).join(", ")}`);
+    const repoSrc = resolve(sources, BASE_REPO);
+    if (!repoSrc) throw new Error(`${hex(BASE_REPO)} is not in the game's packages`);
+    const [entry, repo] = extract(repoSrc, BASE_REPO);
+    if (entry.type !== "REPO") throw new Error(`${hex(BASE_REPO)} is a ${entry.type}, not a REPO`);
+    JSON.parse(repo.toString("utf8"));
+    log(`base repository: ${repo.length} bytes, ${entry.refs} references`);
+    const dyn = { hash: DYNAMIC_REPO, sizeField: 0, stored: repo, raw: entry.raw, type: "REPO" };
+    const pkg = readPackage(path.join(resources, "dynamic_resources_h3.rpkg"));
+    const locale = JSON.parse(fs.readFileSync(path.join(resources, "locale.json"), "utf8"));
+    const storePath = path.join(resources, "ps5_store_strings.json");
+    const extra = fs.existsSync(storePath)
+      ? Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(storePath, "utf8"))).filter(([k]) => !k.startsWith("_")))
+      : {};
+    const built = buildLocr(locale, extra);
+    for (const r of pkg) {
+      if (r.type !== "LOCR") continue;
+      r.stored = built; r.sizeField = 0; r.raw = Buffer.from(r.raw); r.raw.writeUInt32LE(built.length, 12);
+    }
+    for (const r of pkg) {
+      const target = REKEY.get(r.hash);
+      if (!target) continue;
+      const [ps5Id, ps5Path] = target;
+      const src = resolve(sources, ps5Id);
+      if (!src) throw new Error(`${ps5Path} is not in the game's packages: wrong game version?`);
+      const [ps5Entry] = extract(src, ps5Id);
+      if (ps5Entry.type !== r.type) throw new Error(`${hex(ps5Id)} is a ${ps5Entry.type} on the console, expected ${r.type}`);
+      r.hash = ps5Id;
+    }
+    writePackage(out, [dyn, ...pkg]);
+    const check = readPackage(out);
+    const want = [dyn, ...pkg];
+    if (check.length !== want.length || check.some((c, i) => c.hash !== want[i].hash || !c.stored.equals(want[i].stored))) {
+      throw new Error(`readback of ${out} does not match`);
+    }
+    indexCache = new Map();
+    log(`wrote ${out} (${check.length} resources)`);
+  }
+
+  // ---- where the game's files are on this console --------------------------------------------
+  const DUMP_ROOTS = ["/data/homebrew", "/data/etaHEN/games", "/data/games",
+    ...["ext0", "ext1", "usb0", "usb1", "usb2", "usb3"].flatMap((d) => [`/mnt/${d}/homebrew`, `/mnt/${d}/etaHEN/games`, `/mnt/${d}`])];
+
+  function isRpkg(p) {
+    try { const m = readRange(p, 0, 4).toString("latin1"); return m === "GKPR" || m === "2KPR"; } catch (_) { return false; }
+  }
+
+  function findChunk0() {
+    const tries = [`/mnt/sandbox/${TITLE}_000/app0/runtime/chunk0.rpkg`, `/system_ex/app/${TITLE}/runtime/chunk0.rpkg`,
+      `/mnt/sandbox/pfsmnt/${TITLE}-app0/runtime/chunk0.rpkg`];
+    for (const root of DUMP_ROOTS) {
+      let names = [];
+      try { names = fs.readdirSync(root); } catch (_) {}
+      for (const name of names) if (name.toUpperCase().includes(TITLE)) tries.push(`${root}/${name}/runtime/chunk0.rpkg`, `${root}/${name}/app0/runtime/chunk0.rpkg`);
+    }
+    for (const p of tries) if (fs.existsSync(p) && isRpkg(p)) return p;
+    return undefined;
+  }
+
+  const stamp = (p) => { try { const st = fs.statSync(p); return [p.split("/").pop(), st.size, Math.floor(st.mtimeMs / 1000)]; } catch (_) { return [p.split("/").pop(), -1, 0]; } };
+
+  function signature(chunk0, resources) {
+    // The game's packages by name/size/date (not path: the same files show under several mounts),
+    // and Peacock's inputs, so a game update or a Peacock update rebuilds the package.
+    return JSON.stringify({ builder: BUILDER_VERSION, game: gameSources(chunk0).map(stamp),
+      peacock: ["dynamic_resources_h3.rpkg", "locale.json", "ps5_store_strings.json"].map((n) => stamp(path.join(resources, n))) });
+  }
+
+  let lastCheck = 0, lastError = "";
+  globalThis.__ps5pkg = {
+    // Makes sure ps5/dynamic_resources_ps5.rpkg (relative to the data directory) matches the
+    // installed game. Cheap when it does (a few stat calls); at most one check per 10 s.
+    ensure(force) {
+      const now = Date.now();
+      if (!force && now - lastCheck < 10000) return;
+      lastCheck = now;
+      const resources = path.join(__dirname, "resources");
+      const out = path.resolve("ps5/dynamic_resources_ps5.rpkg");
+      const sigPath = out.replace(/\.rpkg$/, ".sig.json");
+      const chunk0 = findChunk0();
+      if (!chunk0) {
+        if (lastError !== "nogame") log(`HITMAN 3 (${TITLE}) game files not found yet; the package is built once they are (start the game)`);
+        lastError = "nogame";
+        return;
+      }
+      let sig;
+      try { sig = signature(chunk0, resources); } catch (e) { log(`cannot read the game files: ${e.message}`); return; }
+      let old = "";
+      try { old = fs.readFileSync(sigPath, "utf8"); } catch (_) {}
+      if (old === sig && fs.existsSync(out)) return;
+      const t0 = Date.now();
+      try {
+        log(`building the PS5 resource package from ${chunk0.replace(/\/runtime\/chunk0\.rpkg$/, "")}`);
+        buildPs5Package({ chunk0, out, resources });
+        fs.writeFileSync(sigPath, sig);
+        lastError = "";
+        log(`done in ${Date.now() - t0} ms`);
+      } catch (e) {
+        lastError = String(e && e.message);
+        log(`could not build the PS5 resource package: ${e && e.stack ? e.stack : e}`);
+      }
+    },
+    build: buildPs5Package,
+    findChunk0,
+  };
+})();

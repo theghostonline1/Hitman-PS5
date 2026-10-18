@@ -698,12 +698,15 @@ static void h_shutdown(http_req_t *req, http_res_t *res) {
 // ------------------------------------------------------------------ router
 
 static void h_healthz(http_req_t *req, http_res_t *res) {
-  char patcher[256], upstream[512];
+  char patcher[256], upstream[512], backend[200];
   patcher_status(patcher, sizeof(patcher));
   if (g_cfg.upstream[0]) proxy_status(upstream, sizeof(upstream));
   else snprintf(upstream, sizeof(upstream), "none: standalone mode, built-in handlers");
-  http_res_json(res, 200, json_pack("{s:b, s:s, s:s, s:s, s:s, s:s}", "ok", 1, "name", HS_NAME, "version", HS_VERSION,
-                                    "mode", g_cfg.upstream[0] ? "proxy" : "standalone", "upstream", upstream,
+  backend_status(backend, sizeof(backend));
+  bool local = backend_is_console();
+  http_res_json(res, 200, json_pack("{s:b, s:s, s:s, s:s, s:s, s:s, s:s}", "ok", 1, "name", HS_NAME, "version", HS_VERSION,
+                                    "mode", !g_cfg.upstream[0] ? "standalone" : local ? "console" : "proxy", "upstream", upstream,
+                                    "backend", local ? backend : "not on this console",
                                     "patcher", g_cfg.patch_enabled ? patcher : "disabled in config.ini"));
 }
 

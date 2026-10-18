@@ -104,6 +104,7 @@ int main(int argc, char **argv) {
   if (g_cfg.upstream[0]) LOGI("proxy mode: game requests go to %s", g_cfg.upstream);
   claim_generation();
 
+  backend_watch_start();
   if (g_cfg.patch_enabled) patcher_start();
   notify("HITMAN 3 local server %s on port %d", HS_VERSION, g_cfg.port);
   http_run(app_handle);

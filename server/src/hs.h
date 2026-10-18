@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "hitman-server"
-#define HS_VERSION "0.3.6"
+#define HS_VERSION "0.4.0"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/hitman-server/config.ini"
@@ -53,6 +53,7 @@ typedef struct {
   char   upstream_host[64]; // parsed from upstream
   int    upstream_port;
   int    upstream_timeout;  // seconds for one upstream exchange
+  bool   backend_watch;     // upstream on this console: start hitman-qjs through Payload Manager when it is down
   bool   lan_full;          // lan_access = full: LAN peers may use every route, not just /healthz
 } hs_config_t;
 
@@ -132,6 +133,14 @@ void http_stop(void);
 void http_redact_query(const char *query, char *out, size_t n);
 // Form body (key=value&...) with every value outside a small allowlist replaced, for logging.
 void http_redact_form(const char *form, char *out, size_t n);
+
+// ---------------------------------------------------------------- backend.c
+// When upstream is this console's hitman-qjs (Peacock on QuickJS), keeps it running: starts it
+// through Payload Manager if it does not answer, and replaces it if it hangs.
+#define HS_QJS_PORT 8411  // hitman-qjs (Peacock on this console)
+bool backend_is_console(void);  // upstream is this console's hitman-qjs
+void backend_watch_start(void);
+void backend_status(char *out, size_t n);
 
 // ---------------------------------------------------------------- proxy.c
 // Forwards req to g_cfg.upstream and fills res with the upstream response (status, headers and

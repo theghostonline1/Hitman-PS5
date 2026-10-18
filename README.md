@@ -3,9 +3,9 @@
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support_this_project-8466FF?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/theghostonline) [![Discord](https://img.shields.io/badge/Discord-%23hitman--ps5-8466FF?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/J7mgmJkA9h)
 
 HITMAN World of Assassination (`PPSA16387`) online again on a jailbroken PS5,
-with no IOI servers involved. A small payload on the console points the game
-at a backend server on your own network, so the online hub, menus, missions,
-scoring and progression all work.
+with no IOI servers involved and no PC needed. Two payloads do everything on
+the console: one patches the game, the other runs the server. The online hub,
+menus, missions, scoring and progression all work.
 
 ## What works
 
@@ -15,74 +15,88 @@ Tested on a PS5 on firmware 13.60:
 - Story, Destinations, Campaigns, Store, Career and Freelancer load
 - Plan, play and finish missions
 - Score, XP and mastery save and stick across restarts
+- Runs with the PC switched off
 
 ## How it works
 
 ```
-HITMAN 3  ->  hitman-server payload (on the PS5)  ->  backend server (on your PC/Mac)
+HITMAN 3  ->  hitman-server (game patch + proxy)  ->  hitman-qjs (the server)
+              everything on the PS5
 ```
 
-The payload patches the running game in memory so it talks to `127.0.0.1`
-instead of IOI, keeps the PSN checks happy offline, and forwards every request
-to the backend. Nothing on disk is changed.
+`hitman-server` patches the running game in memory so it talks to `127.0.0.1`
+instead of IOI, keeps the PSN checks happy offline, and passes every request
+on. `hitman-qjs` is the server. Nothing on disk is changed.
+
+On first start `hitman-qjs` builds the PS5 resource package from your own game
+files, straight from the console. It rebuilds it by itself after a game update.
 
 ## Requirements
 
 - A jailbroken PS5 that loads payloads (tested with Payload Manager 0.6.1 on 13.60)
 - HITMAN 3 `PPSA16387`, version 01.017.000 or 01.041.000, including the 01.041
   low firmware backport (USA `PPSA16388` not tested)
-- A computer on the same network to run the backend
+- Internet on the PS5 helps: item pictures in the menus come from Peacock's
+  image server. Everything else works offline.
 
 ## Install
 
-Grab two things from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
-`hitman-server-0.3.6.elf` for the PS5, and the backend zip for your computer
-(Windows, macOS Apple Silicon, macOS Intel or Linux). Node is bundled, so
-there's nothing else to install.
+Grab both files from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
+`hitman-server-0.4.0.elf` and `hitman-qjs-0.4.0.elf`.
 
-1. **Start the backend.** Unzip it, then:
-   - Windows: double-click `Start Server.cmd`
-   - macOS / Linux: open a terminal in the folder and run `sh start.sh`
+1. **Add both to Payload Manager.** Upload them in Payload Manager's web page
+   (they go to `local/hitman-server` and `local/hitman-qjs`).
+2. **Autoload hitman-server.** Add `local/hitman-server` to the autoload list.
+   It starts `hitman-qjs` by itself and restarts it if it ever stops.
+3. **Load it now.** Load `hitman-server` once, or reboot.
+4. **Start HITMAN 3.** You'll get a notification once the game is patched,
+   then it connects online.
 
-   On the first run it asks for your PS5's IP. Have the PS5 on with an FTP
-   server running (etaHEN or ftpsrv) and ideally HITMAN 3 open. It finds the
-   game and builds the PS5 resource package from your own game files. That
-   takes about 20 seconds and only happens once.
-2. **Point the payload at it.** The backend window shows a line like
-   `upstream = http://192.168.1.100:8410`. Put that line in the `config.ini`
-   from the zip and copy it to the PS5 as `/data/hitman-server/config.ini`.
-3. **Load the payload.** Load `hitman-server-0.3.6.elf` with Payload Manager,
-   or send it to an elfldr on port 9021.
-4. **Optional:** add `local/hitman-server` to Payload Manager's autoload list so
-   it starts on every boot.
-5. **Start HITMAN 3.** You'll get a notification once the game is patched,
-   then it connects online by itself.
+That's it. No config file is needed.
+
+## Coming from the computer backend
+
+Your progress lives in the backend folder on your computer. To keep it:
+
+1. Copy the backend's `userdata` folder to the PS5 as `/data/hitman-qjs/userdata`
+   (FTP is fine).
+2. Delete `/data/hitman-server/config.ini` on the PS5, or take the
+   `upstream = ...` line out of it. With that line it still uses the computer.
+3. Install the two payloads as above.
+
+The computer backend isn't needed after that.
 
 ## Using it
 
-Keep the backend window open whenever you play. Your progress is saved in the
-backend folder (`userdata/`), so keep that folder when you update.
+Your progress is saved on the PS5 in `/data/hitman-qjs/userdata`. Keep that
+folder when you update.
+
+The Hitman PS5 tile in the hub checks for updates and installs them on the
+console.
 
 ## Troubleshooting
 
-- Not connecting? Check the backend window is still open and that the IP in
-  `config.ini` matches the one it shows.
-- `http://<ps5-ip>:8000/healthz` shows the payload version, whether it can
-  reach the backend, and the game's online state.
-- First run can't find the game? Open HITMAN 3 on the PS5 and start the
-  backend again. If you moved the game files somewhere unusual, run
-  `node/bin/node build-ps5-package.mjs <ps5-ip> --chunk0 ftp://<ps5-ip>:2121/<path>/runtime/chunk0.rpkg`
-  (Windows: `node\node.exe`).
-- Payload log: `/data/hitman-server/server.log` on the PS5.
+- `http://<ps5-ip>:8000/healthz` shows the payload version, whether the server
+  is running, and the game's online state.
+- Logs on the PS5: `/data/hitman-server/server.log` and `/data/hitman-qjs/server.log`.
+- Goes offline after login with "resource package has not been loaded"? The
+  server couldn't find your game files. Start HITMAN 3 once, it looks again
+  when the game asks for the package. The log says where it looked.
+- Peacock's web page isn't reachable from other machines by default. To open
+  it, put `lan_access = full` in `/data/hitman-qjs/config.ini` and reload it.
 - Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/Hitman-PS5/issues)
   with your firmware and game version.
 
 ## Building
 
 ```sh
-make -C server                        # payload: ps5-payload-sdk v0.43+ with jansson and sqlite3
-scripts/package-release.sh <version>  # backend zips, from the backend source on the release page
+cd upstream/Peacock && yarn install && yarn build  # the Peacock bundle (from the source zip)
+make -C server                                     # hitman-server.elf
+make -C server hitman-qjs.elf                      # hitman-qjs.elf
+scripts/package-console.sh <version>               # both payloads and the source zip, in dist/
 ```
+
+Both need ps5-payload-sdk v0.43+ with jansson, sqlite3 and curl.
 
 ## Support
 
@@ -95,22 +109,25 @@ Every release gets posted on Discord, and it's the quickest place to get help: [
 
 ## Credits
 
-The backend that runs on your computer is a modified build of
-[The Peacock Project](https://github.com/thepeacockproject/Peacock). That's
-where the game modes, contracts, challenges and progression come from. This
-project isn't affiliated with Peacock.
+The server is a modified build of [The Peacock Project](https://github.com/thepeacockproject/Peacock).
+That's where the game modes, contracts, challenges and progression come from.
+This project isn't affiliated with Peacock.
 
-Everything that gets it working on PS5 was built here: the payload (patching
-the game, the PSN checks, forwarding to the backend), the PS5 changes to the
-backend, the PS5 resource package builder, the launcher, the in-game updater,
-and the reverse engineering of the PS5 version of the game. Every change made
-to the backend is listed in `PS5-CHANGES.md` in the backend zip.
+Everything that gets it working on PS5 was built here: both payloads (patching
+the game, the PSN checks, the proxy), the layer that lets Peacock run on the
+console, the PS5 changes to Peacock, the PS5 resource package builder, the
+in-game updater, and the reverse engineering of the PS5 version of the game.
+Every change made to Peacock is listed in `PS5-CHANGES.md` in the source zip.
+
+`hitman-qjs` also uses [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT),
+[buffer](https://github.com/feross/buffer) (MIT) and Mozilla's CA certificates
+(MPL-2.0). Their licenses are in `server/third_party` and `server/js/vendor`.
 
 ## License
 
-AGPL-3.0, see [LICENSE](LICENSE). The full source code of the backend, with
-every change made to Peacock, comes with it: it's `source-code.zip` inside every
-backend zip, and `hitman-ps5-backend-src-<version>.zip` on every release page.
+AGPL-3.0, see [LICENSE](LICENSE). The full source code of both payloads, with
+every change made to Peacock, is `hitman-ps5-src-<version>.zip` on every
+release page.
 
 ## Disclaimer
 

@@ -13,11 +13,13 @@ export LLVM_CONFIG
 ELF  := hitman-server.elf
 HOST := build/hitman-server-host
 
-SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/proxy.c src/db.c src/handlers.c src/patcher.c
+SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/proxy.c src/backend.c src/db.c src/handlers.c src/patcher.c
 DEPS := $(SRCS) src/hs.h build/schema_sql.h
 
 CFLAGS ?= -O2 -g
-CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -Isrc -Ibuild
+# Build paths stay out of the binaries (debug info would otherwise carry the builder's home dir).
+PREFIX_MAP := -ffile-prefix-map=$(HOME)=~ -ffile-prefix-map=$(abspath $(CURDIR)/..)=.
+CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -Isrc -Ibuild $(PREFIX_MAP)
 
 # Host libraries: SQLite from the system, jansson from Homebrew or the distro.
 HOST_CFLAGS  ?= $(shell pkg-config --cflags jansson 2>/dev/null || echo -I/opt/homebrew/include)
@@ -40,6 +42,56 @@ host: $(HOST)
 
 $(HOST): $(DEPS)
 	$(CC) $(CFLAGS) $(HOST_CFLAGS) -o $@ $(SRCS) $(HOST_LDFLAGS) -ljansson -lsqlite3 -lpthread
+
+# ---- hitman-qjs: Peacock on the console (QuickJS). One ELF with the Node-compat shim (js/), the
+# Peacock bundle (../upstream/Peacock/chunk0.js) and Mozilla's CA bundle built in.
+QJS_ELF  := hitman-qjs.elf
+QJS_HOST := build/qjs-hitman-host
+QJSDIR   := $(CURDIR)/third_party/quickjs
+QJS_LIB  := $(QJSDIR)/quickjs.c $(QJSDIR)/libregexp.c $(QJSDIR)/libunicode.c $(QJSDIR)/dtoa.c
+QJS_JS   := js/v8sort.js js/node-shim.js js/node-helpers.js js/vendor/buffer.js js/node-modules.js js/ps5pkg.js
+PEACOCK_BUNDLE ?= ../upstream/Peacock/chunk0.js
+QJS_CFLAGS := -O2 -g -std=gnu11 -I$(QJSDIR) -I$(CURDIR)/src -I$(CURDIR)/build $(PREFIX_MAP)
+
+build/qjs_embed.c: tools/embed_js.py $(QJS_JS) $(PEACOCK_BUNDLE)
+	@mkdir -p build
+	python3 -I tools/embed_js.py $@ v8sort.js=js/v8sort.js node-shim.js=js/node-shim.js \
+	  node-helpers.js=js/node-helpers.js buffer.js=js/vendor/buffer.js node-modules.js=js/node-modules.js ps5pkg.js=js/ps5pkg.js \
+	  chunk0.js=$(PEACOCK_BUNDLE)
+
+build/qjs_cacert.c: third_party/cacert/cacert.pem
+	@mkdir -p build
+	python3 -I -c "import sys; d=open(sys.argv[1],'rb').read(); o=open(sys.argv[2],'w'); \
+	  o.write('// Mozilla CA bundle via curl.se (MPL-2.0), from third_party/cacert/cacert.pem\\n'); \
+	  o.write('const unsigned int QJS_CA_BUNDLE_LEN = %d;\\nconst char QJS_CA_BUNDLE[] = {' % len(d)); \
+	  o.write(','.join(str(b) for b in d) + ',0};\\n')" $< $@
+
+PEACOCK_DIR ?= ../upstream/Peacock
+build/qjs_files.c: tools/embed_files.py $(PEACOCK_BUNDLE)
+	@mkdir -p build
+	python3 -I tools/embed_files.py build/qjs_files.S $@ \
+	  resources/dynamic_resources_h1.rpkg=$(PEACOCK_DIR)/resources/dynamic_resources_h1.rpkg \
+	  resources/dynamic_resources_h2.rpkg=$(PEACOCK_DIR)/resources/dynamic_resources_h2.rpkg \
+	  resources/dynamic_resources_h3.rpkg=$(PEACOCK_DIR)/resources/dynamic_resources_h3.rpkg \
+	  resources/contracts.prp=$(PEACOCK_DIR)/resources/contracts.prp resources/locale.json=$(PEACOCK_DIR)/resources/locale.json \
+	  resources/challenges=$(PEACOCK_DIR)/resources/challenges resources/mastery=$(PEACOCK_DIR)/resources/mastery \
+	  resources/ps5_store_strings.json=$(PEACOCK_DIR)/components/ps5/ps5_store_strings.json \
+	  webui/dist=$(PEACOCK_DIR)/webui/dist
+build/qjs_files.S: build/qjs_files.c
+
+$(QJS_ELF): src/qjs_main.c src/qjs_host.c src/qjs_hash.h src/qjs_embed.h src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c build/qjs_files.S $(QJS_LIB)
+	@test -n "$(PS5_SDK)" || { echo "no ps5-payload-sdk; set PS5_SDK"; exit 1; }
+	$(PS5_SDK)/bin/prospero-clang $(QJS_CFLAGS) -DHS_HAVE_CURL -DHS_CA_BUNDLE -isystem $(PS5_SDK)/target/user/homebrew/include \
+	  -o $@ src/qjs_main.c src/qjs_host.c src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c $(CURDIR)/build/qjs_files.S $(QJS_LIB) \
+	  -lcurl -lssl -lcrypto -lz -lzstd -lpsl -lSceUserService
+
+# The same backend for the Mac (tests): reads js/ and the bundle from disk.
+qjs-host: $(QJS_HOST)
+$(QJS_HOST): src/qjs_test_main.c src/qjs_host.c src/qjs_hash.h $(QJS_LIB)
+	@mkdir -p build
+	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL $$(curl-config --cflags) -o $@ src/qjs_test_main.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs)
+
+.PHONY: qjs-host
 
 clean:
 	rm -rf build $(ELF)
