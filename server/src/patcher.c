@@ -16,6 +16,12 @@ void patcher_status(char *out, size_t n) {
   snprintf(out, n, "not available in host builds");
 }
 
+// Tests set the build the proxy announces upstream.
+const char *patcher_build(void) {
+  const char *b = getenv("HS_TEST_BUILD");
+  return b && *b ? b : NULL;
+}
+
 #else
 
 #include <errno.h>
@@ -65,14 +71,20 @@ typedef struct {
   size_t      nlabels;       // add-on labels this build knows (a prefix of KNOWN_LABELS)
   intptr_t    got[NHOOKS];   // GOT slots, in g_hooks order (from the PLT stubs' jmp [rip+x])
   intptr_t    res_disable;   // OnlineResources_Disable console variable (name pointer; int value at +0x18), 0 if none
+  const char *title;         // only for this title (a region whose eboot differs), NULL for any
 } build_t;
 
 static const build_t BUILDS[] = {
+    // 01.017.000 USA (PPSA16388): the same build as below with 0x70 more code, so its stub area
+    // starts at 0x1c03d50 and only 0x2b0 bytes are left before the page ends. Found by Scriv.
+    {"01.017.000 USA", 0x1c88dc5, 0x1c558a0, 0x1c240d4, 0x3c6b510, 0x3c6b7d8, 0x1c03d50, 0x2572000, 0x5718000, 23,
+     {0x25645c0, 0x25645c8, 0x25645d0, 0x2564a28, 0x2564968, 0x2564888, 0x2564600, 0x2564608, 0x25645f8, 0x25645f0,
+      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0, "PPSA16388"},
     // 01.017.000, eboot.bin sha256 4a7aad32...5bed. Text ends at 0x1c03cdc; the RELRO segment ends
     // at 0x25719b0 in the file, its pages run to 0x2574000 (TLS template 0x25719c0-0x2571a68).
     {"01.017.000", 0x1c88dc5, 0x1c558a0, 0x1c240d4, 0x3c6b510, 0x3c6b7d8, 0x1c03ce0, 0x2572000, 0x5718000, 23,
      {0x25645c0, 0x25645c8, 0x25645d0, 0x2564a28, 0x2564968, 0x2564888, 0x2564600, 0x2564608, 0x25645f8, 0x25645f0,
-      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0},
+      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0, NULL},
     // 01.041.000 (client 8.23.0), eboot.bin (fself) sha256 7a2626a4...1bca. Text ends at 0x1b7821c;
     // the RELRO segment's file part ends at 0x24a4440 (SCE_PROCPARAM last), its pages run to
     // 0x24a8000, and nothing in the eboot points into that tail.
@@ -81,7 +93,7 @@ static const build_t BUILDS[] = {
       0x2494c18, 0x2494c20, 0x2494c30, 0x2494c28, 0x2494c78},
      // OnlineResources_Disable defaults to 1 here (static init at 0xcbcfc3), which skips the dynamic
      // resources fetch (0xcf9067), so the hitman-server package never mounts.
-     0x3bbf258},
+     0x3bbf258, NULL},
     // The "v01.041 -4xx" backport (fakelib + libc for low firmware) ships a newer eboot than
     // 01.041.000: client 8.25.0, eboot.bin (fself) sha256 7064b7d4...7d07. Text ends at 0x1bd073c;
     // the RELRO segment's file part ends at 0x25245e0 (SCE_PROCPARAM last), its pages run to
@@ -89,11 +101,23 @@ static const build_t BUILDS[] = {
     {"01.041.000 backport", 0x21670dc, 0x212ae9d, 0x2175d38, 0x3c46e58, 0x3cedcf8, 0x1bd0740, 0x2525000, 0x5720000, 38,
      {0x25147d0, 0x25147d8, 0x2514808, 0x2514b60, 0x2514b90, 0x2514b48, 0x2514828, 0x2514830, 0x2514838, 0x2514820,
       0x25147e0, 0x25147e8, 0x25147f8, 0x25147f0, 0x2514840},
-     0x3c476d8},
+     0x3c476d8, NULL},
 };
 #define NBUILDS (sizeof(BUILDS) / sizeof(BUILDS[0]))
 
 static const build_t *g_build;  // the build of the process being patched
+static char           g_title[10];  // its title id
+
+const char *patcher_build(void) { return g_build ? g_build->version : NULL; }
+
+// Whether a title id is in the title_id list (comma separated: HITMAN 3 EU and USA by default).
+static bool title_wanted(const char *t) {
+  char list[sizeof(g_cfg.title_id)];
+  snprintf(list, sizeof(list), "%s", g_cfg.title_id);
+  for (char *save = NULL, *x = strtok_r(list, ", ", &save); x; x = strtok_r(NULL, ", ", &save))
+    if (!strncmp(t, x, 9) && strlen(x) == 9) return true;
+  return false;
+}
 
 #define PAGE           0x4000
 #define POLL_US        20000
@@ -166,8 +190,9 @@ static pid_t find_game(void) {
       memset(&info, 0, sizeof(info));
       int rc = sceKernelGetAppInfo(ki->ki_pid, &info);
       seen++;
-      if (rc == 0 && !strncmp(info.title_id, g_cfg.title_id, sizeof(info.title_id))) {
+      if (rc == 0 && title_wanted(info.title_id)) {
         found = ki->ki_pid;
+        snprintf(g_title, sizeof(g_title), "%.9s", info.title_id);
         break;
       }
       set_status("waiting for %s; eboot.bin pid %d has title \"%.9s\" (app info rc 0x%x)", g_cfg.title_id,
@@ -440,7 +465,7 @@ static uint32_t collect_addons(ent_table_t *t, char *names, size_t names_len) {
   char titles[sizeof(g_cfg.dlc_titles)];
   snprintf(titles, sizeof(titles), "%s", g_cfg.dlc_titles);
   for (char *save = NULL, *title = strtok_r(titles, ", ", &save); title; title = strtok_r(NULL, ", ", &save)) {
-    if (!strcmp(title, g_cfg.title_id) || strlen(title) != 9) continue;  // the system lists those itself
+    if (!strcmp(title, g_title) || strlen(title) != 9) continue;  // the system lists those itself
     char dir[64];
     snprintf(dir, sizeof(dir), "/user/addcont/%s", title);
     DIR *d = opendir(dir);
@@ -508,14 +533,21 @@ static int code_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
 // The stubs go into the padding after the last function of the text segment. Only write there
 // when it still is padding (zero or int3 bytes) or already holds these exact stubs; anything
 // else means this is not the memory layout the addresses were taken from.
+// Room for stubs in this build: from its stub area to the end of that code page.
+static size_t stub_room(void) {
+  size_t room = (size_t)(((g_build->stub_area + PAGE - 1) & ~(intptr_t)(PAGE - 1)) - g_build->stub_area);
+  return room < STUB_AREA_LEN ? room : STUB_AREA_LEN;
+}
+
 static bool stub_area_free(pid_t pid, intptr_t addr, const uint8_t *code, size_t n) {
   uint8_t cur[STUB_AREA_LEN];
-  if (mem_read(pid, addr, cur, STUB_AREA_LEN)) return true;  // execute-only: cannot check, the debug write decides
+  size_t  room = stub_room();
+  if (mem_read(pid, addr, cur, room)) return true;  // execute-only: cannot check, the debug write decides
   if (!memcmp(cur, code, n)) return true;
   // Written by an earlier hitman-server (a handoff reload, maybe with another identity): it
   // starts with the first stub's "push rsi; mov rax, imm64".
   if (n >= 3 && !memcmp(cur, code, 3) && code[0] == 0x56 && code[1] == 0x48 && code[2] == 0xB8) return true;
-  for (size_t i = 0; i < STUB_AREA_LEN; i++)
+  for (size_t i = 0; i < room; i++)
     if (cur[i] != 0x00 && cur[i] != 0xCC) return false;
   return true;
 }
@@ -557,8 +589,8 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     g_hooks[12].stub = stub_out32(c, 0);  // auth poll finished, result 0
     g_hooks[13].stub = stub_return(c, 0);
 
-    if (code.n >= STUB_AREA_LEN) {
-      LOGE("patcher: PSN stubs do not fit (%zu bytes)", code.n);
+    if (code.n >= stub_room()) {
+      LOGE("patcher: PSN stubs do not fit (%zu bytes, %zu free)", code.n, stub_room());
       return -1;
     }
     if (!stub_area_free(pid, base + g_build->stub_area, code.b, code.n)) {
@@ -634,7 +666,7 @@ static void entitlement_hook(pid_t pid, intptr_t base) {
   static code_t ent;
   memset(&ent, 0, sizeof(ent));
   size_t off = stub_entitlements(&ent, (uint64_t)real, (uint64_t)(base + g_build->ent_table));
-  if (g_stub_used + ent.n > STUB_AREA_LEN) {
+  if (g_stub_used + ent.n > stub_room()) {
     LOGE("patcher: entitlement stub does not fit (%zu + %zu bytes)", g_stub_used, ent.n);
     g_ent_state = -1;
     return;
@@ -676,7 +708,7 @@ static void build_patches(const build_t *b, patch_t p[3]) {
 static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
   patch_t patches[3];
 
-  LOGI("patcher: %s is running as pid %d", g_cfg.title_id, pid);
+  LOGI("patcher: %s is running as pid %d", g_title, pid);
   set_status("patching pid %d", pid);
   intptr_t base = 0;
   bool     rodata_done = false;
@@ -699,6 +731,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
       const build_t *match = NULL;
       bool           readable = false;
       for (size_t b = 0; b < NBUILDS && !match; b++) {
+        if (BUILDS[b].title && strcmp(BUILDS[b].title, g_title)) continue;
         patch_t p[3];
         build_patches(&BUILDS[b], p);
         bool all_read = true, ours = true;

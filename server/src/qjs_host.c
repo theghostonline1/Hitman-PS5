@@ -81,6 +81,9 @@ static int write_whole(const char *path, const uint8_t *data, size_t n) {
   if (fd < 0) return 0;
   size_t put = 0;
   while (put < n) { ssize_t w = write(fd, data + put, n - put); if (w <= 0) { close(fd); unlink(tmp); return 0; } put += (size_t)w; }
+  // Data on disk before the rename: a crash right after it otherwise leaves an empty file under the
+  // real name (seen on a console: an empty userdata/users/lop.json and Peacock never booted again).
+  fsync(fd);
   close(fd);
   if (rename(tmp, path) != 0) { unlink(tmp); return 0; }
   return 1;

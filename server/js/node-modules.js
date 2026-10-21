@@ -240,6 +240,8 @@
   fs.createWriteStream = function (p, opt) {
     const W = mods.stream.Writable; const chunks = [];
     const w = new W({ write(c, e, cb) { chunks.push(Buffer.from(c)); cb(); }, final(cb) { try { const flags = opt && opt.flags; const prev = flags && flags.includes("a") ? (H.readFile(String(p)) || new Uint8Array(0)) : new Uint8Array(0); fs.writeFileSync(p, Buffer.concat([Buffer.from(prev), ...chunks])); cb(); } catch (e) { cb(e); } } });
+    // Peacock's image cache calls close() in its "finish" handler; the data is already on disk then.
+    w.close = (cb) => { if (typeof cb === "function") queueMicrotask(cb); };
     w.path = p; w.bytesWritten = 0; queueMicrotask(() => { w.emit("open"); w.emit("ready"); }); return w;
   };
   // ---- promise API

@@ -35,7 +35,8 @@ files, straight from the console. It rebuilds it by itself after a game update.
 
 - A jailbroken PS5 that loads payloads (tested with Payload Manager 0.6.1 on 13.60)
 - HITMAN 3 `PPSA16387`, version 01.017.000 or 01.041.000, including the 01.041
-  low firmware backport (USA `PPSA16388` not tested)
+  low firmware backport. 01.038.000 dumps work too, they carry the 01.041 game.
+- HITMAN 3 USA `PPSA16388`, version 01.017.000 (thanks to Scriv)
 - Internet on the PS5 helps: item pictures in the menus come from Peacock's
   image server. Everything else works offline.
 
@@ -53,6 +54,9 @@ Grab both files from the [latest release](https://theghostonline.dev/theghostonl
    then it connects online.
 
 That's it. No config file is needed.
+
+Not using Payload Manager (etaHEN, OnionHEN and so on)? Then `hitman-server`
+can't start `hitman-qjs` for you, so autoload both payloads.
 
 ## Coming from the computer backend
 
@@ -79,9 +83,13 @@ console.
 - `http://<ps5-ip>:8000/healthz` shows the payload version, whether the server
   is running, and the game's online state.
 - Logs on the PS5: `/data/hitman-server/server.log` and `/data/hitman-qjs/server.log`.
-- Goes offline after login with "resource package has not been loaded"? The
-  server couldn't find your game files. Start HITMAN 3 once, it looks again
-  when the game asks for the package. The log says where it looked.
+- "Failed to fetch version information for the Hitman server"? `hitman-qjs`
+  isn't running yet. `hitman-server` starts it within about 15 seconds and
+  healthz shows what it's doing. You can also load `hitman-qjs` from Payload
+  Manager by hand.
+- "Resource package has not been loaded" after login? Close HITMAN 3 and start
+  it again while both payloads are running. If it keeps showing,
+  `/data/hitman-qjs/server.log` says where it looked for your game files.
 - Peacock's web page isn't reachable from other machines by default. To open
   it, put `lan_access = full` in `/data/hitman-qjs/config.ini` and reload it.
 - Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/Hitman-PS5/issues)
@@ -118,6 +126,9 @@ the game, the PSN checks, the proxy), the layer that lets Peacock run on the
 console, the PS5 changes to Peacock, the PS5 resource package builder, the
 in-game updater, and the reverse engineering of the PS5 version of the game.
 Every change made to Peacock is listed in `PS5-CHANGES.md` in the source zip.
+
+Thanks to Scriv for getting the USA version (`PPSA16388`) running and sharing
+how.
 
 `hitman-qjs` also uses [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT),
 [buffer](https://github.com/feross/buffer) (MIT) and Mozilla's CA certificates

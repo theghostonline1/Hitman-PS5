@@ -2,12 +2,14 @@
 // pings it every few seconds and, when it stops answering, asks Payload Manager to start it again
 // (killing a hung instance first). So the user only needs hitman-server in the autoload list.
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -16,7 +18,9 @@
 #include "hs.h"
 
 #define PM_PORT 8084
-#define QJS_ELF "/data/pldmgr/payloads/local/hitman-qjs/hitman-qjs.elf"
+#ifndef HS_PM_PAYLOADS
+#define HS_PM_PAYLOADS "/data/pldmgr/payloads"
+#endif
 
 static pthread_mutex_t g_lk = PTHREAD_MUTEX_INITIALIZER;
 static char g_state[160] = "not started";
@@ -62,6 +66,34 @@ static void set_state(const char *s) {
   pthread_mutex_unlock(&g_lk);
 }
 
+// Payload Manager keeps an uploaded file's own name (hitman-qjs-0.4.0.elf from the release page,
+// hitman-qjs.elf from the hub updater) and only drops the version from the folder name, so take the
+// newest hitman-qjs*.elf in that folder. Payload Manager before 0.6 had no local/ level.
+bool backend_find_qjs(char *out, size_t n) {
+  static const char *const dirs[] = {HS_PM_PAYLOADS "/local/hitman-qjs", HS_PM_PAYLOADS "/hitman-qjs"};
+  time_t best = -1;
+  for (size_t i = 0; i < sizeof(dirs) / sizeof(*dirs); i++) {
+    DIR *d = opendir(dirs[i]);
+    if (!d) continue;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      size_t l = strlen(e->d_name);
+      if (l < 14 || strncasecmp(e->d_name, "hitman-qjs", 10) || strcasecmp(e->d_name + l - 4, ".elf") ||
+          strchr(e->d_name, ' '))
+        continue;
+      char p[512];
+      struct stat sb;
+      snprintf(p, sizeof(p), "%s/%s", dirs[i], e->d_name);
+      if (stat(p, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_mtime > best) {
+        best = sb.st_mtime;
+        snprintf(out, n, "%s", p);
+      }
+    }
+    closedir(d);
+  }
+  return best >= 0;
+}
+
 static int pm(const char *method, const char *path) {
   char hdr[160];
   snprintf(hdr, sizeof(hdr), "X-PLDMGR-Request: 1\r\nOrigin: http://127.0.0.1:%d\r\n", PM_PORT);
@@ -90,10 +122,10 @@ static void *watch(void *arg) {
     } else {
       down++;
       if (down >= 2 && time(NULL) - last_start >= 45) {
-        struct stat sb;
-        if (stat(QJS_ELF, &sb) != 0) {
+        char elf[512];
+        if (!backend_find_qjs(elf, sizeof(elf))) {
           set_state("hitman-qjs not answering and not installed in Payload Manager (local/hitman-qjs)");
-          if (down == 2) LOGW("backend: hitman-qjs does not answer and %s is missing", QJS_ELF);
+          if (down == 2) LOGW("backend: hitman-qjs does not answer and there is no hitman-qjs*.elf in %s/local/hitman-qjs", HS_PM_PAYLOADS);
         } else {
           if (g_pid > 0) {  // it answered before: it is hung, not gone
             char q[64];
@@ -103,9 +135,11 @@ static void *watch(void *arg) {
             g_pid = -1;
             sleep(2);
           } else {
-            LOGI("backend: hitman-qjs is not running, starting it through Payload Manager");
+            LOGI("backend: hitman-qjs is not running, starting %s through Payload Manager", elf);
           }
-          int rc = pm("POST", "/loadpayload:" QJS_ELF);
+          char q[600];
+          snprintf(q, sizeof(q), "/loadpayload:%s", elf);
+          int rc = pm("POST", q);
           last_start = time(NULL);
           g_starts++;
           set_state(rc == 200 ? "starting hitman-qjs" : "could not start hitman-qjs (Payload Manager did not accept)");

@@ -438,11 +438,14 @@ void proxy_forward(http_req_t *req, http_res_t *res) {
   for (int i = 0; i < req->nheaders; i++) {
     const char *n = req->headers[i].name;
     if (str_ieq(n, "Host") || str_ieq(n, "Expect") || str_ieq(n, "Via") || str_ieq(n, "X-Forwarded-For") ||
-        str_ieq(n, "X-HS-Peer") || hop_by_hop(n))
+        str_ieq(n, "X-HS-Peer") || str_ieq(n, "X-HS-Build") || hop_by_hop(n))
       continue;
     buf_fmt(&out, "%s: %s\r\n", n, req->headers[i].value);
   }
   if (attach) buf_fmt(&out, "Authorization: bearer %s\r\n", token);
+  // The backend shapes some answers for the build (01.017 still names the H1/H2 locations by their legacy entitlements).
+  const char *build = patcher_build();
+  if (build && req->peer_loopback) buf_fmt(&out, "X-HS-Build: %s\r\n", build);
   buf_fmt(&out, "Via: 1.1 %s\r\nX-Forwarded-For: %s\r\nX-Forwarded-Proto: http\r\nX-HS-Peer: %s\r\n", HS_NAME,
           req->peer, req->peer_loopback ? "loopback" : "lan");
   bool has_body = req->body_len > 0 || !strcmp(method, "POST") || !strcmp(method, "PUT") || !strcmp(method, "PATCH");

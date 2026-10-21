@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "hitman-server"
-#define HS_VERSION "0.4.0"
+#define HS_VERSION "0.4.1"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/hitman-server/config.ini"
@@ -40,7 +40,7 @@ typedef struct {
   double next_poll;         // SaveAndSynchronizeEvents4.NextPoll, seconds
   int    log_level;
   bool   patch_enabled;     // in-memory URL patch of the running game (PS5 only)
-  char   title_id[16];
+  char   title_id[64];      // titles to patch, comma separated
   char   patch_domain[64];  // empty: 127.0.0.1:<port>
   bool   psn_bypass;        // make the game's PSN checks succeed (PS5 only)
   char   psn_online_id[17]; // fallback online id; empty: the PS5 user name
@@ -141,6 +141,7 @@ void http_redact_form(const char *form, char *out, size_t n);
 bool backend_is_console(void);  // upstream is this console's hitman-qjs
 void backend_watch_start(void);
 void backend_status(char *out, size_t n);
+bool backend_find_qjs(char *out, size_t n);  // newest hitman-qjs*.elf in Payload Manager, false if none
 
 // ---------------------------------------------------------------- proxy.c
 // Forwards req to g_cfg.upstream and fills res with the upstream response (status, headers and
@@ -192,3 +193,4 @@ int  app_init(void);
 // ---------------------------------------------------------------- patcher.c
 void patcher_start(void);
 void patcher_status(char *out, size_t n);  // one line for /healthz
+const char *patcher_build(void);          // the patched game build, NULL before the first match

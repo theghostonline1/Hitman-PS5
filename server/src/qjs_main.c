@@ -3,6 +3,7 @@
 // and chunk0.js are built in (qjs_embed.h / tools/embed_js.py). Data lives under /data/hitman-qjs.
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <stdarg.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -45,7 +46,7 @@ static void notify(const char *fmt, ...) {
 
 #define DATA_DIR "/data/hitman-qjs"
 #ifndef HQ_VERSION
-#define HQ_VERSION "0.4.0"
+#define HQ_VERSION "0.4.1"
 #endif
 #define DEFAULT_PORT 8411
 
@@ -94,6 +95,8 @@ static int install_files(void) {
     if (!o) { LOGW("cannot write %s", tmp); return -1; }
     size_t len = (size_t)(e->end - e->start);
     if (fwrite(e->start, 1, len, o) != len) { fclose(o); LOGW("short write %s", tmp); return -1; }
+    fflush(o);
+    fsync(fileno(o));
     fclose(o);
     if (rename(tmp, dst) != 0) { LOGW("cannot replace %s", dst); return -1; }
   }
@@ -101,6 +104,31 @@ static int install_files(void) {
   if (f) { fprintf(f, "%s\n", EMBEDDED_FILES_ID); fclose(f); }
   LOGI("installed %d Peacock data files (set %s)", n, EMBEDDED_FILES_ID);
   return 0;
+}
+
+// An empty .json under userdata (the console went off mid-write) stops Peacock's bootstrap with
+// "Unexpected end of JSON input" every time, so the game can't connect at all. Move such files
+// aside as <name>.empty: Peacock then makes a fresh one and starts.
+static int set_aside_empty_json(const char *dir, int depth) {
+  DIR *d = opendir(dir);
+  if (!d) return 0;
+  int n = 0;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (e->d_name[0] == '.') continue;
+    char p[1024];
+    snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+    struct stat st;
+    if (stat(p, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) { if (depth < 4) n += set_aside_empty_json(p, depth + 1); continue; }
+    size_t len = strlen(e->d_name);
+    if (!S_ISREG(st.st_mode) || st.st_size != 0 || len < 6 || strcmp(e->d_name + len - 5, ".json")) continue;
+    char to[1100];
+    snprintf(to, sizeof(to), "%s.empty", p);
+    if (rename(p, to) == 0) { LOGW("%s was empty (cut off by a crash?), moved it to %s", p, to); n++; }
+  }
+  closedir(d);
+  return n;
 }
 
 static volatile sig_atomic_t g_sig;
@@ -246,6 +274,7 @@ int main(int argc, char **argv) {
   // wait in the backlog instead of being refused.
   listen(fd, 64);
   if (install_files() != 0) notify("HITMAN QuickJS: could not write Peacock's data files, see server.log");
+  set_aside_empty_json(DATA_DIR "/userdata", 0);
   qjs_set_embedded(EMBEDDED_JS);
   LOGI("hitman-qjs %s booting Peacock (QuickJS) in %s", HQ_VERSION, DATA_DIR);
   if (qjs_boot(".", "chunk0.js", DATA_DIR) != 0) { notify("HITMAN QuickJS: backend failed to boot, see klog"); return 1; }

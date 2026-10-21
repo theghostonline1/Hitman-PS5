@@ -12,7 +12,7 @@
   const { createHash } = require("crypto");
   const { crc32 } = require("zlib");
 
-  const TITLE = "PPSA16387";
+  const TITLES = ["PPSA16387", "PPSA16388"];  // HITMAN 3 EU, USA
   const BUILDER_VERSION = 1;
   const XOR_KEY = [0xdc, 0x45, 0xa6, 0x9c, 0xd3, 0x72, 0x4c, 0xab];
   const MASK56 = 0x00ffffffffffffffn;
@@ -293,12 +293,12 @@
   }
 
   function findChunk0() {
-    const tries = [`/mnt/sandbox/${TITLE}_000/app0/runtime/chunk0.rpkg`, `/system_ex/app/${TITLE}/runtime/chunk0.rpkg`,
-      `/mnt/sandbox/pfsmnt/${TITLE}-app0/runtime/chunk0.rpkg`];
+    const tries = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0/runtime/chunk0.rpkg`, `/system_ex/app/${t}/runtime/chunk0.rpkg`,
+      `/mnt/sandbox/pfsmnt/${t}-app0/runtime/chunk0.rpkg`]);
     for (const root of DUMP_ROOTS) {
       let names = [];
       try { names = fs.readdirSync(root); } catch (_) {}
-      for (const name of names) if (name.toUpperCase().includes(TITLE)) tries.push(`${root}/${name}/runtime/chunk0.rpkg`, `${root}/${name}/app0/runtime/chunk0.rpkg`);
+      for (const name of names) if (TITLES.some((t) => name.toUpperCase().includes(t))) tries.push(`${root}/${name}/runtime/chunk0.rpkg`, `${root}/${name}/app0/runtime/chunk0.rpkg`);
     }
     for (const p of tries) if (fs.existsSync(p) && isRpkg(p)) return p;
     return undefined;
@@ -326,7 +326,7 @@
       const sigPath = out.replace(/\.rpkg$/, ".sig.json");
       const chunk0 = findChunk0();
       if (!chunk0) {
-        if (lastError !== "nogame") log(`HITMAN 3 (${TITLE}) game files not found yet; the package is built once they are (start the game)`);
+        if (lastError !== "nogame") log(`HITMAN 3 (${TITLES.join(" or ")}) game files not found yet; the package is built once they are (start the game)`);
         lastError = "nogame";
         return;
       }
