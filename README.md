@@ -95,6 +95,15 @@ console.
 - Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/Hitman-PS5/issues)
   with your firmware and game version.
 
+## Other firmware and game versions
+
+Each HITMAN 3 build needs its own patch table, so a version that isn't listed
+above won't patch yet. To get yours added, send me two files from your dump of
+it: the decrypted `eboot.bin` and `sce_sys/param.json`. Send them to me in a DM on Discord, not in a public channel or an issue.
+
+Only tested on firmware 13.60 so far. On other firmware, pick the Tester role and your firmware in Channels & Roles on [Discord](https://discord.gg/PU9Er858Qp), then post in #hitman-ps5-testing with your
+firmware, game version, what happened and `/data/hitman-qjs/server.log`.
+
 ## Building
 
 ```sh
