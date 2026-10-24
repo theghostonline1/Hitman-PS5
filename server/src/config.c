@@ -21,7 +21,7 @@ static void defaults(void) {
   g_cfg.next_poll = 10.0;
   g_cfg.log_level = LOG_INFO;
   g_cfg.patch_enabled = true;
-  snprintf(g_cfg.title_id, sizeof(g_cfg.title_id), "PPSA16387,PPSA16388");  // EU, USA
+  snprintf(g_cfg.title_id, sizeof(g_cfg.title_id), "PPSA16387,PPSA16388,PPSA02124");  // EU, USA, USA disc
   g_cfg.psn_bypass = true;
   snprintf(g_cfg.psn_country, sizeof(g_cfg.psn_country), "gb");
   // HITMAN 3 title ids the PS5 eboot names (sub_122fcd0), plus the US release PPSA01768.

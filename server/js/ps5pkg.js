@@ -12,7 +12,7 @@
   const { createHash } = require("crypto");
   const { crc32 } = require("zlib");
 
-  const TITLES = ["PPSA16387", "PPSA16388"];  // HITMAN 3 EU, USA
+  const TITLES = ["PPSA16387", "PPSA16388", "PPSA02124"];  // HITMAN 3 EU, USA, USA disc
   const BUILDER_VERSION = 1;
   const XOR_KEY = [0xdc, 0x45, 0xa6, 0x9c, 0xd3, 0x72, 0x4c, 0xab];
   const MASK56 = 0x00ffffffffffffffn;
@@ -285,22 +285,47 @@
   }
 
   // ---- where the game's files are on this console --------------------------------------------
-  const DUMP_ROOTS = ["/data/homebrew", "/data/etaHEN/games", "/data/games",
+  // ShadowMountPlus mounts images under /mnt/shadowmnt (LZ4 .ffpfsc under pfsc/), named after the
+  // file rather than the title, so folders there and in the dump roots are also recognised by their
+  // param.json.
+  const DUMP_ROOTS = ["/data/homebrew", "/data/etaHEN/games", "/data/games", "/mnt/shadowmnt", "/mnt/shadowmnt/pfsc",
     ...["ext0", "ext1", "usb0", "usb1", "usb2", "usb3"].flatMap((d) => [`/mnt/${d}/homebrew`, `/mnt/${d}/etaHEN/games`, `/mnt/${d}`])];
 
   function isRpkg(p) {
     try { const m = readRange(p, 0, 4).toString("latin1"); return m === "GKPR" || m === "2KPR"; } catch (_) { return false; }
   }
 
+  // dir/name, matched without case when that exact name isn't there (some dumps have Runtime/)
+  function child(dir, name) {
+    if (fs.existsSync(`${dir}/${name}`)) return `${dir}/${name}`;
+    try { const n = fs.readdirSync(dir).find((x) => x.toLowerCase() === name); return n && `${dir}/${n}`; } catch (_) { return undefined; }
+  }
+
+  function chunk0In(app) {
+    const rt = child(app, "runtime");
+    return rt && child(rt, "chunk0.rpkg");
+  }
+
+  function isGameDir(dir) {
+    for (const j of [`${dir}/sce_sys/param.json`, `${dir}/app0/sce_sys/param.json`])
+      try { const t = fs.readFileSync(j, "latin1"); if (TITLES.some((id) => t.includes(id))) return true; } catch (_) {}
+    return false;
+  }
+
   function findChunk0() {
-    const tries = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0/runtime/chunk0.rpkg`, `/system_ex/app/${t}/runtime/chunk0.rpkg`,
-      `/mnt/sandbox/pfsmnt/${t}-app0/runtime/chunk0.rpkg`]);
+    const apps = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0`, `/system_ex/app/${t}`, `/mnt/sandbox/pfsmnt/${t}-app0`]);
     for (const root of DUMP_ROOTS) {
       let names = [];
       try { names = fs.readdirSync(root); } catch (_) {}
-      for (const name of names) if (TITLES.some((t) => name.toUpperCase().includes(t))) tries.push(`${root}/${name}/runtime/chunk0.rpkg`, `${root}/${name}/app0/runtime/chunk0.rpkg`);
+      for (const name of names) {
+        const dir = `${root}/${name}`;
+        if (TITLES.some((t) => name.toUpperCase().includes(t)) || isGameDir(dir)) apps.push(dir, `${dir}/app0`);
+      }
     }
-    for (const p of tries) if (fs.existsSync(p) && isRpkg(p)) return p;
+    for (const app of apps) {
+      const p = chunk0In(app);
+      if (p && isRpkg(p)) return p;
+    }
     return undefined;
   }
 
@@ -326,7 +351,12 @@
       const sigPath = out.replace(/\.rpkg$/, ".sig.json");
       const chunk0 = findChunk0();
       if (!chunk0) {
-        if (lastError !== "nogame") log(`HITMAN 3 (${TITLES.join(" or ")}) game files not found yet; the package is built once they are (start the game)`);
+        if (lastError !== "nogame") {
+          const running = TITLES.filter((t) => fs.existsSync(`/mnt/sandbox/${t}_000/app0`));
+          log(`HITMAN 3 (${TITLES.join(" or ")}) game files not found yet; the package is built once they are (start the game)` +
+            (running.length ? `. ${running.join(", ")} is running but its app0 has no runtime/chunk0.rpkg: ${running.map((t) => {
+              try { return fs.readdirSync(`/mnt/sandbox/${t}_000/app0`).slice(0, 12).join(" "); } catch (e) { return e.message; } }).join("; ")}` : ""));
+        }
         lastError = "nogame";
         return;
       }

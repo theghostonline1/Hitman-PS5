@@ -98,6 +98,8 @@ static const build_t BUILDS[] = {
     // 01.041.000: client 8.25.0, eboot.bin (fself) sha256 7064b7d4...7d07. Text ends at 0x1bd073c;
     // the RELRO segment's file part ends at 0x25245e0 (SCE_PROCPARAM last), its pages run to
     // 0x2528000. OnlineResources_Disable defaults to 1 here too (static init at 0xce6423).
+    // The USA disc release PPSA02124 01.041.000 runs this same build (fself sha256 40e7988b...9086:
+    // same segments, strings and GOT slots).
     {"01.041.000 backport", 0x21670dc, 0x212ae9d, 0x2175d38, 0x3c46e58, 0x3cedcf8, 0x1bd0740, 0x2525000, 0x5720000, 38,
      {0x25147d0, 0x25147d8, 0x2514808, 0x2514b60, 0x2514b90, 0x2514b48, 0x2514828, 0x2514830, 0x2514838, 0x2514820,
       0x25147e0, 0x25147e8, 0x25147f8, 0x25147f0, 0x2514840},

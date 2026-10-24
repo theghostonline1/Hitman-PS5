@@ -37,13 +37,14 @@ files, straight from the console. It rebuilds it by itself after a game update.
 - HITMAN 3 `PPSA16387`, version 01.017.000 or 01.041.000, including the 01.041
   low firmware backport. 01.038.000 dumps work too, they carry the 01.041 game.
 - HITMAN 3 USA `PPSA16388`, version 01.017.000 (thanks to Scriv)
+- HITMAN 3 USA disc `PPSA02124`, version 01.041.000 (thanks to KleinIsReallyKirito)
 - Internet on the PS5 helps: item pictures in the menus come from Peacock's
   image server. Everything else works offline.
 
 ## Install
 
 Grab both files from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
-`hitman-server-0.4.0.elf` and `hitman-qjs-0.4.0.elf`.
+`hitman-server-0.4.2.elf` and `hitman-qjs-0.4.2.elf`.
 
 1. **Add both to Payload Manager.** Upload them in Payload Manager's web page
    (they go to `local/hitman-server` and `local/hitman-qjs`).
