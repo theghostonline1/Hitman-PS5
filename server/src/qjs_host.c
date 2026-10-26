@@ -1064,17 +1064,24 @@ int qjs_dispatch(const char *method, const char *url, const char *headers_json,
   JSValue hdrs = JS_ParseJSON(g_ctx, headers_json, strlen(headers_json), "<hdrs>");
   JS_SetPropertyStr(g_ctx, reqo, "headers", hdrs);
   if (body && body_len) {
-    JSValue b64c = host_global_get(g_ctx, "btoa");
-    // base64 via JS btoa over a latin1 string we build here
-    char *lat = malloc(body_len + 1);
-    for (size_t i = 0; i < body_len; i++) lat[i] = (char)body[i];
-    lat[body_len] = 0;
-    JSValue latv = JS_NewStringLen(g_ctx, lat, body_len);
-    free(lat);
-    JSValue b64 = JS_Call(g_ctx, b64c, JS_UNDEFINED, 1, &latv);
-    JS_SetPropertyStr(g_ctx, reqo, "body_b64", b64);
-    JS_FreeValue(g_ctx, latv);
-    JS_FreeValue(g_ctx, b64c);
+    // base64 straight from the bytes. (A string made with JS_NewStringLen is read as UTF-8, so any
+    // byte outside ASCII - a name or a curly quote in a game event - came out as a character btoa
+    // refuses, and the request, then every later one with a body, went unanswered: 504.)
+    static const char k64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t olen = (body_len + 2) / 3 * 4;
+    char *b64s = malloc(olen + 1), *o = b64s;
+    for (size_t i = 0; i < body_len; i += 3) {
+      uint32_t v = (uint32_t)body[i] << 16;
+      if (i + 1 < body_len) v |= (uint32_t)body[i + 1] << 8;
+      if (i + 2 < body_len) v |= body[i + 2];
+      *o++ = k64[v >> 18 & 63];
+      *o++ = k64[v >> 12 & 63];
+      *o++ = i + 1 < body_len ? k64[v >> 6 & 63] : '=';
+      *o++ = i + 2 < body_len ? k64[v & 63] : '=';
+    }
+    *o = 0;
+    JS_SetPropertyStr(g_ctx, reqo, "body_b64", JS_NewStringLen(g_ctx, b64s, olen));
+    free(b64s);
   }
   JSValue reqJson = JS_JSONStringify(g_ctx, reqo, JS_UNDEFINED, JS_UNDEFINED);
   JS_FreeValue(g_ctx, reqo);
@@ -1086,8 +1093,20 @@ int qjs_dispatch(const char *method, const char *url, const char *headers_json,
   JSValue r = JS_Call(g_ctx, g_dispatch, JS_UNDEFINED, 2, args);
   JS_FreeValue(g_ctx, reqJson);
   JS_FreeValue(g_ctx, cb);
-  if (JS_IsException(r)) { JS_FreeValue(g_ctx, r); JSValue e = JS_GetException(g_ctx); JS_FreeValue(g_ctx, e); }
-  else JS_FreeValue(g_ctx, r);
+  if (JS_IsException(r)) {
+    JS_FreeValue(g_ctx, r);
+    JSValue e = JS_GetException(g_ctx);
+    const char *msg = JS_ToCString(g_ctx, e);
+#ifdef QJS_HOST_STANDALONE
+    fprintf(stderr, "[js] %s %s threw: %s\n", method, url, msg ? msg : "?");
+#else
+    LOGW("js %s %s threw: %s", method, url, msg ? msg : "?");
+#endif
+    if (msg) JS_FreeCString(g_ctx, msg);
+    JS_FreeValue(g_ctx, e);
+  } else {
+    JS_FreeValue(g_ctx, r);
+  }
 
   // Peacock responds synchronously for most routes, but some end() happens in a microtask. Pump
   // until the response arrives or a bounded number of turns pass.
