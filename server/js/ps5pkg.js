@@ -13,7 +13,7 @@
   const { crc32 } = require("zlib");
 
   const TITLES = ["PPSA16387", "PPSA16388", "PPSA02124"];  // HITMAN 3 EU, USA, USA disc
-  const BUILDER_VERSION = 1;
+  const BUILDER_VERSION = 2;
   const XOR_KEY = [0xdc, 0x45, 0xa6, 0x9c, 0xd3, 0x72, 0x4c, 0xab];
   const MASK56 = 0x00ffffffffffffffn;
   const runtimeId = (p) => createHash("md5").update(p.toLowerCase()).digest().readBigUInt64BE(0) & MASK56;
@@ -112,13 +112,36 @@
 
   function contains(src, wanted) { return findEntry(src, wanted) >= 0; }
 
-  // chunk0.rpkg and its patches next to it, newest first: a game update replaces resources through
-  // the patches, so the newest one holding an id has the current copy.
+  // Where an updated game can keep its patches other than next to chunk0.rpkg: the union and patch
+  // mounts of an installed game, and the folder ShadowMountPlus mounts it from.
+  function updateDirs() {
+    return TITLES.flatMap((t) => {
+      const dirs = [`/mnt/sandbox/${t}_000/app0`, `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`,
+        `/mnt/sandbox/pfsmnt/${t}-patch0`, `/system_ex/app/${t}`];
+      try { dirs.push(fs.readFileSync(`/user/app/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
+      return dirs;
+    });
+  }
+
+  // chunk0.rpkg and its patches, newest first: a game update replaces resources through the patches,
+  // so the newest one holding an id has the current copy. Folders are listed, not probed by name: a
+  // probe once missed the patch beside chunk0.rpkg in the game's sandbox, and the items from every
+  // update went missing.
   function gameSources(chunk0) {
-    const found = [chunk0];
-    const base = chunk0.replace(/\.rpkg$/, "");
-    for (let n = 1; fs.existsSync(`${base}patch${n}.rpkg`); n++) found.push(`${base}patch${n}.rpkg`);
-    return found.reverse();
+    const size = fs.statSync(chunk0).size;
+    const patches = new Map();
+    for (const dir of [path.dirname(chunk0), ...updateDirs().map((d) => child(d, "runtime"))]) {
+      if (!dir) continue;
+      const own = child(dir, "chunk0.rpkg");
+      if (own && fs.statSync(own).size !== size) continue;  // another build of the game
+      let names = [];
+      try { names = fs.readdirSync(dir); } catch (_) {}
+      for (const name of names) {
+        const m = /^chunk0patch(\d+)\.rpkg$/i.exec(name);
+        if (m && !patches.has(+m[1])) patches.set(+m[1], `${dir}/${name}`);
+      }
+    }
+    return [...patches.keys()].sort((a, b) => b - a).map((n) => patches.get(n)).concat(chunk0);
   }
 
   function resolve(sources, wanted) {
@@ -245,13 +268,14 @@
   function buildPs5Package({ chunk0, out, resources }) {
     indexCache = new Map();
     const sources = gameSources(chunk0);
-    log(`game packages: ${sources.map((x) => x.split("/").pop()).join(", ")}`);
+    log(`game packages: ${sources.join(", ")}`);
+    if (sources.length === 1) log("no chunk0patchN.rpkg found: on an updated game the items from its updates will be missing");
     const repoSrc = resolve(sources, BASE_REPO);
     if (!repoSrc) throw new Error(`${hex(BASE_REPO)} is not in the game's packages`);
     const [entry, repo] = extract(repoSrc, BASE_REPO);
     if (entry.type !== "REPO") throw new Error(`${hex(BASE_REPO)} is a ${entry.type}, not a REPO`);
-    JSON.parse(repo.toString("utf8"));
-    log(`base repository: ${repo.length} bytes, ${entry.refs} references`);
+    const items = JSON.parse(repo.toString("utf8"));
+    log(`base repository: ${repo.length} bytes, ${entry.refs} references, ${items.length} entries`);
     const dyn = { hash: DYNAMIC_REPO, sizeField: 0, stored: repo, raw: entry.raw, type: "REPO" };
     const pkg = readPackage(path.join(resources, "dynamic_resources_h3.rpkg"));
     const locale = JSON.parse(fs.readFileSync(path.join(resources, "locale.json"), "utf8"));
@@ -275,6 +299,8 @@
       r.hash = ps5Id;
     }
     writePackage(out, [dyn, ...pkg]);
+    // Peacock's list is the PC one, so the server hides what this game's repository doesn't have.
+    fs.writeFileSync(out.replace(/\.rpkg$/, ".ids.json"), JSON.stringify(items.map((x) => String(x.ID_).toLowerCase())));
     const check = readPackage(out);
     const want = [dyn, ...pkg];
     if (check.length !== want.length || check.some((c, i) => c.hash !== want[i].hash || !c.stored.equals(want[i].stored))) {
