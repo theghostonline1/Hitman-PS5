@@ -44,7 +44,7 @@ files, straight from the console. It rebuilds it by itself after a game update.
 ## Install
 
 Grab both files from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
-`hitman-server-0.4.3.elf` and `hitman-qjs-0.4.3.elf`.
+`hitman-server-0.4.5.elf` and `hitman-qjs-0.4.5.elf`.
 
 1. **Add both to Payload Manager.** Upload them in Payload Manager's web page
    (they go to `local/hitman-server` and `local/hitman-qjs`).

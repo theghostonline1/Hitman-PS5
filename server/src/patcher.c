@@ -225,13 +225,16 @@ static int mem_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
   size_t   span = (size_t)(((addr + (intptr_t)n + PAGE - 1) & ~(intptr_t)(PAGE - 1)) - page);
   int      prot = kernel_get_vmem_protection(pid, page, span);
   if (prot <= 0) {
-    LOGW("patcher: protection of 0x%lx unknown (%d), not changing it", (long)page, prot);
+    // Seen at game start while its own linker re-protects the GOT page; every caller retries on the
+    // next tick (psn_hooks reports a slot that keeps failing), so this is a debug line.
+    LOGD("patcher: protection of 0x%lx unknown (%d), not changing it", (long)page, prot);
     return -1;
   }
   if (kernel_mprotect(pid, page, span, prot | PROT_READ | PROT_WRITE)) return -1;
   int rc = kernel_proc_copyin(pid, buf, addr, n);
   if (kernel_mprotect(pid, page, span, prot)) {
-    LOGE("patcher: could not restore protection %d on 0x%lx after writing", prot, (long)page);
+    LOGW("patcher: could not restore protection %d on 0x%lx after writing (the page stays writable)", prot,
+         (long)page);
     rc = -1;
   }
   return rc == 0 && mem_equals(pid, addr, buf, n) ? 0 : -1;
@@ -416,6 +419,12 @@ static void psn_identity(char online_id[17], uint64_t *account_id, char country[
 }
 
 static pid_t    g_hooked_pid = -1;
+// Ticks each GOT slot has failed in a row: the game's linker re-protects that page while it binds
+// functions at start, so a slot that fails once goes in on a later tick (server.log 11-02: three slots
+// failed and all were in 250 ms later). Only one still failing after HOOK_GIVE_UP ticks (~3 s) is an error.
+#define HOOK_GIVE_UP 30
+static int      g_hook_fails[NHOOKS];
+static int      g_hook_retries;
 static intptr_t g_stub_addr[NHOOKS];
 static size_t   g_stub_used;       // bytes of the stub area the PSN stubs use
 static int      g_ent_state;       // 0 not tried, 1 installed, -1 gave up (fits or table failed)
@@ -609,25 +618,41 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     g_stub_used = code.n;
     g_ent_state = 0;  // the entitlement hook is installed later, once the game binds that function
     g_hooked_pid = pid;
+    memset(g_hook_fails, 0, sizeof(g_hook_fails));
+    g_hook_retries = 0;
     LOGI("patcher: %zu bytes of PSN stubs at 0x%lx", code.n, (long)(base + g_build->stub_area));
   }
 
-  int set = 0;
+  int set = 0, waiting = 0;
   for (size_t i = 0; i < NHOOKS; i++) {
     if (!g_stub_addr[i]) continue;
     intptr_t slot = base + g_build->got[i], now = 0;
     if (mem_read(pid, slot, &now, sizeof(now))) continue;
-    if (now == g_stub_addr[i]) continue;
+    if (now == g_stub_addr[i]) {
+      g_hook_fails[i] = 0;  // a write whose protection restore failed still went in
+      continue;
+    }
     if (mem_write(pid, slot, &g_stub_addr[i], sizeof(intptr_t)) == 0) {
       set++;
       // A slot still pointing into the eboot is unresolved (lazy binding): the game has not called
       // it yet. One pointing into a library means it was called before the hook.
       bool early = now >= base && now < base + g_build->stub_area;
-      LOGI("patcher: %s -> stub (was 0x%lx, %s)", g_hooks[i].name, (long)now,
-           early ? "not called yet" : "already called before the hook");
+      LOGI("patcher: %s -> stub (was 0x%lx, %s%s)", g_hooks[i].name, (long)now,
+           early ? "not called yet" : "already called before the hook", g_hook_fails[i] ? ", on a retry" : "");
+      g_hook_fails[i] = 0;
     } else {
-      LOGE("patcher: hooking %s failed", g_hooks[i].name);
+      waiting++;
+      g_hook_retries++;
+      if (++g_hook_fails[i] == 1)
+        LOGI("patcher: %s not hooked yet (its GOT page is busy), retrying", g_hooks[i].name);
+      else if (g_hook_fails[i] == HOOK_GIVE_UP)
+        LOGE("patcher: hooking %s still fails after %d tries; it keeps the game's own function",
+             g_hooks[i].name, HOOK_GIVE_UP);
     }
+  }
+  if (!waiting && g_hook_retries) {
+    LOGI("patcher: every PSN hook is in (%d retries on a busy page)", g_hook_retries);
+    g_hook_retries = 0;
   }
   return set;
 }
