@@ -44,7 +44,7 @@ files, straight from the console. It rebuilds it by itself after a game update.
 ## Install
 
 Grab these from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
-`Hitman-PS5-PPSA99493.zip`, `hitman-server-0.5.0.elf` and `hitman-qjs-0.5.0.elf`.
+`Hitman-PS5-PPSA99493.zip`, `hitman-server-0.5.1.elf` and `hitman-qjs-0.5.1.elf`.
 
 1. **Install the app.** Unzip `Hitman-PS5-PPSA99493.zip` into `/data/homebrew` and mount it
    like your other folder apps. It shows up in the Media tab as HITMAN 3 Online.

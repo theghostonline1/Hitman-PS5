@@ -7,7 +7,7 @@ export const GAME = {
   word: 'HITMAN',
   repo: 'Hitman-PS5',
   report: 'hitman',
-  version: '0.5.0',
+  version: '0.5.1',
   colors: {accent: '#d0232b', hi: '#ff5a5f', deep: '#6e0f14', tint: '#ffc2c4', onAccent: '#ffffff',
     wash: ['#e3313a', '#7a1118'], ink: '#0e0909', panel: '#1b1112', raised: '#251718', lifted: '#311e20',
     line: '#432a2c', muted: '#a8999a', soft: '#e4d6d7', snow: '#f8f2f2'},
