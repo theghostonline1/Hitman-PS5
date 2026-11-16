@@ -52,12 +52,22 @@ static int read_line(int fd, char *buf, int cap) {
   return n;
 }
 
+int qjs_diag_route(int fd, const char *method, const char *url, const char *peer);
+
 static void handle_conn(int fd) {
   char line[8192];
   int n = read_line(fd, line, sizeof(line));
   if (n <= 0) { close(fd); return; }
   char method[16] = "", url[4096] = "";
   sscanf(line, "%15s %4095s", method, url);
+  // The console app's report: the log and data files, answered without JS (qjs_diag.c).
+  if (!strcmp(method, "GET") && (!strncmp(url, "/__log", 6) || !strncmp(url, "/__file", 7))) {
+    char drain[8192];
+    for (;;) { int k = read_line(fd, drain, sizeof(drain)); if (k <= 0 || !strcmp(drain, "\r\n") || !strcmp(drain, "\n")) break; }
+    qjs_diag_route(fd, method, url, "127.0.0.1");
+    close(fd);
+    return;
+  }
   // headers -> JSON
   char hdrs[16384] = "{";
   size_t ho = 1;

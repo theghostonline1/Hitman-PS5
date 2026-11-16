@@ -13,8 +13,8 @@ export LLVM_CONFIG
 ELF  := hitman-server.elf
 HOST := build/hitman-server-host
 
-SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/proxy.c src/backend.c src/db.c src/handlers.c src/patcher.c
-DEPS := $(SRCS) src/hs.h build/schema_sql.h
+SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/proxy.c src/backend.c src/db.c src/handlers.c src/patcher.c src/diag.c
+DEPS := $(SRCS) src/hs.h src/diag.h build/schema_sql.h
 
 CFLAGS ?= -O2 -g
 # Build paths stay out of the binaries (debug info would otherwise carry the builder's home dir).
@@ -36,12 +36,20 @@ build/schema_sql.h: db/schema.sql
 $(ELF): $(DEPS)
 	@test -n "$(PS5_SDK)" || { echo "no ps5-payload-sdk with the jansson/sqlite3 ports; set PS5_SDK"; exit 1; }
 	$(PS5_SDK)/bin/prospero-clang $(CFLAGS) -isystem $(PS5_SDK)/target/user/homebrew/include \
-	  -o $@ $(SRCS) -ljansson -lsqlite3 -lSceUserService
+	  -o $@ $(SRCS) -ljansson -lsqlite3 -lSceUserService -lSceSystemService
 
 host: $(HOST)
 
 $(HOST): $(DEPS)
 	$(CC) $(CFLAGS) $(HOST_CFLAGS) -o $@ $(SRCS) $(HOST_LDFLAGS) -ljansson -lsqlite3 -lpthread
+
+# The watchdog finds hitman-qjs under whatever name it was uploaded with.
+findtest: build/find_qjs_test
+	./build/find_qjs_test
+
+build/find_qjs_test: test/find_qjs_test.c src/backend.c src/hs.h
+	@mkdir -p build
+	$(CC) -O1 -g -Wall -Wextra -Werror -Isrc $(HOST_CFLAGS) -DHS_PM_PAYLOADS='"build/pmtest"' -o $@ test/find_qjs_test.c -lpthread
 
 # ---- hitman-qjs: Peacock on the console (QuickJS). One ELF with the Node-compat shim (js/), the
 # Peacock bundle (../upstream/Peacock/chunk0.js) and Mozilla's CA bundle built in.
@@ -79,17 +87,17 @@ build/qjs_files.c: tools/embed_files.py $(PEACOCK_BUNDLE)
 	  webui/dist=$(PEACOCK_DIR)/webui/dist
 build/qjs_files.S: build/qjs_files.c
 
-$(QJS_ELF): src/qjs_main.c src/qjs_host.c src/qjs_hash.h src/qjs_embed.h src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c build/qjs_files.S $(QJS_LIB)
+$(QJS_ELF): src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h src/qjs_embed.h src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c build/qjs_files.S $(QJS_LIB)
 	@test -n "$(PS5_SDK)" || { echo "no ps5-payload-sdk; set PS5_SDK"; exit 1; }
 	$(PS5_SDK)/bin/prospero-clang $(QJS_CFLAGS) -DHS_HAVE_CURL -DHS_CA_BUNDLE -isystem $(PS5_SDK)/target/user/homebrew/include \
-	  -o $@ src/qjs_main.c src/qjs_host.c src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c $(CURDIR)/build/qjs_files.S $(QJS_LIB) \
+	  -o $@ src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c $(CURDIR)/build/qjs_files.S $(QJS_LIB) \
 	  -lcurl -lssl -lcrypto -lz -lzstd -lpsl -lSceUserService
 
 # The same backend for the Mac (tests): reads js/ and the bundle from disk.
 qjs-host: $(QJS_HOST)
-$(QJS_HOST): src/qjs_test_main.c src/qjs_host.c src/qjs_hash.h $(QJS_LIB)
+$(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h $(QJS_LIB)
 	@mkdir -p build
-	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL $$(curl-config --cflags) -o $@ src/qjs_test_main.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs)
+	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL $$(curl-config --cflags) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs)
 
 .PHONY: qjs-host
 

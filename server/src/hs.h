@@ -9,7 +9,7 @@
 #include <jansson.h>
 
 #define HS_NAME    "hitman-server"
-#define HS_VERSION "0.4.5"
+#define HS_VERSION "0.5.0"
 
 #ifdef __PROSPERO__
 #define HS_DEFAULT_CONFIG "/data/hitman-server/config.ini"
@@ -153,6 +153,7 @@ void proxy_status(char *out, size_t n);
 // requests that come without one (the client only sends Authorization over https, sub_c43dee).
 bool proxy_session_token(char *out, size_t n);
 void proxy_remember_token(const char *access_token);
+void proxy_load_token(void);  // the session token the last instance kept
 
 // ---------------------------------------------------------------- db.c
 typedef struct {
@@ -188,6 +189,7 @@ int     db_save_events(const char *user_id, const hs_event_t *events, size_t n, 
 
 // ---------------------------------------------------------------- handlers.c
 void app_handle(http_req_t *req, http_res_t *res);
+void app_status_fill(json_t *status);  // HITMAN's fields in /__status
 int  app_init(void);
 
 // ---------------------------------------------------------------- patcher.c

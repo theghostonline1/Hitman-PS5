@@ -31,6 +31,8 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <sys/stat.h>
+
 #include "hs.h"
 
 #define RESP_HEAD_LIMIT (64 * 1024)
@@ -41,13 +43,45 @@
 static pthread_mutex_t g_tok_lock = PTHREAD_MUTEX_INITIALIZER;
 static char            g_token[4096];
 
+// The token is also kept in <data>/session.token: a server started again under a running game (an
+// update, Stop and Start in the app) otherwise had none to attach, Peacock answered the game's next
+// calls 404 and Retry never got it back online (console 11-16).
+static void token_path(char *out, size_t n) { snprintf(out, n, "%s/session.token", g_cfg.data_dir); }
+
 void proxy_remember_token(const char *t) {
   pthread_mutex_lock(&g_tok_lock);
   bool changed = strcmp(g_token, t ? t : "") != 0;
   snprintf(g_token, sizeof(g_token), "%s", t ? t : "");
   pthread_mutex_unlock(&g_tok_lock);
-  if (changed) LOGI("proxy: the game logged in; its token (%zu bytes) is attached to its requests from now on",
-                    strlen(t ? t : ""));
+  if (!changed) return;
+  LOGI("proxy: the game logged in; its token (%zu bytes) is attached to its requests from now on", strlen(t ? t : ""));
+  char path[600], tmp[620];
+  token_path(path, sizeof(path));
+  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  FILE *f = fopen(tmp, "w");
+  if (f) {
+    fputs(t ? t : "", f);
+    fclose(f);
+    chmod(tmp, 0600);
+    rename(tmp, path);
+  }
+}
+
+// At start: the token the last instance had, so a running game's session carries on.
+void proxy_load_token(void) {
+  char path[600], buf[4096] = "";
+  token_path(path, sizeof(path));
+  FILE *f = fopen(path, "r");
+  if (!f) return;
+  size_t got = fread(buf, 1, sizeof(buf) - 1, f);
+  fclose(f);
+  buf[got] = 0;
+  buf[strcspn(buf, "\r\n")] = 0;
+  if (!buf[0]) return;
+  pthread_mutex_lock(&g_tok_lock);
+  snprintf(g_token, sizeof(g_token), "%s", buf);
+  pthread_mutex_unlock(&g_tok_lock);
+  LOGI("proxy: carrying on the game's session from the last run (token %zu bytes)", strlen(buf));
 }
 
 bool proxy_session_token(char *out, size_t n) {

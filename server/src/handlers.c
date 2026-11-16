@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "hs.h"
+#include "diag.h"
 
 // Paths are served in the same form as the client's own hard-coded fallbacks (network map
 // section 2 code map, metrics default at 0xc25324), so a client that falls back to its
@@ -710,8 +711,28 @@ static void h_healthz(http_req_t *req, http_res_t *res) {
                                     "patcher", g_cfg.patch_enabled ? patcher : "disabled in config.ini"));
 }
 
+// HITMAN's own lines in /__status: the mode, Peacock on this console (hitman-qjs) and the patcher.
+void app_status_fill(json_t *o) {
+  char patcher[256], upstream[512], backend[200];
+  patcher_status(patcher, sizeof(patcher));
+  if (g_cfg.upstream[0]) proxy_status(upstream, sizeof(upstream));
+  else snprintf(upstream, sizeof(upstream), "none: standalone mode, built-in handlers");
+  backend_status(backend, sizeof(backend));
+  bool local = backend_is_console();
+  json_object_set_new(o, "mode", json_string(!g_cfg.upstream[0] ? "standalone" : local ? "console" : "proxy"));
+  json_object_set_new(o, "upstream", json_string(upstream));
+  json_object_set_new(o, "backend", json_string(local ? backend : "not on this console"));
+  json_object_set_new(o, "patcher", json_string(g_cfg.patch_enabled ? patcher : "disabled in config.ini"));
+  json_object_set_new(o, "build", json_string(patcher_build() ? patcher_build() : ""));
+  json_object_set_new(o, "lanAccess", json_string(g_cfg.lan_full ? "full" : "health"));
+  json_object_set_new(o, "logLevel", json_integer(g_cfg.log_level));
+}
+
 void app_handle(http_req_t *req, http_res_t *res) {
   const char *p = req->path;
+
+  // The console app's diagnostics (/__status, /__log, ...), loopback only.
+  if (diag_handle(req, res)) return;
 
   // Served here in both modes: status and the loopback-only handoff used by new builds.
   if (str_ieq(p, "/healthz")) { h_healthz(req, res); return; }

@@ -21,6 +21,8 @@
 
 #include "qjs_embed.h"
 
+int qjs_diag_route(int fd, const char *method, const char *url, const char *peer);
+
 void log_msg(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 #define LOGI(...) log_msg(1, __VA_ARGS__)
 #define LOGW(...) log_msg(2, __VA_ARGS__)
@@ -46,7 +48,7 @@ static void notify(const char *fmt, ...) {
 
 #define DATA_DIR "/data/hitman-qjs"
 #ifndef HQ_VERSION
-#define HQ_VERSION "0.4.5"
+#define HQ_VERSION "0.5.0"
 #endif
 #define DEFAULT_PORT 8411
 
@@ -151,6 +153,14 @@ static void handle_conn(int fd, const char *peer) {
   if (n <= 0) { close(fd); return; }
   char method[16] = "", url[4096] = "";
   sscanf(line, "%15s %4095s", method, url);
+  // The console app's report: the log and data files, answered without JS (qjs_diag.c).
+  if (!strcmp(method, "GET") && (!strncmp(url, "/__log", 6) || !strncmp(url, "/__file", 7))) {
+    char drain[8192];
+    for (;;) { int k = read_line(fd, drain, sizeof(drain)); if (k <= 0 || !strcmp(drain, "\r\n") || !strcmp(drain, "\n")) break; }
+    qjs_diag_route(fd, method, url, peer);
+    close(fd);
+    return;
+  }
   // Liveness for hitman-server's watchdog, answered without JS (pid lets it kill a wedged one).
   if (!strcmp(method, "GET") && !strcmp(url, "/__qjs/ping")) {
     char b[160], r[320];

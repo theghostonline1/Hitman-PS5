@@ -28,6 +28,14 @@
   const REKEY = new Map(REKEY_PATHS.map((p) => [runtimeId(p.replace("{}", "pc")), [runtimeId(p.replace("{}", "ps5")), p.replace("{}", "ps5")]]));
 
   const log = (msg) => { try { __host.print("[ps5pkg] " + msg); } catch (_) {} };
+  // What the builder last saw, for the console app's report (/__file?name=ps5/ps5pkg-status.json):
+  // the folders it looked in and what each held, the packages it used and the repository's size.
+  const STATUS = {};
+  function saveStatus(patch) {
+    Object.assign(STATUS, patch, { at: new Date().toISOString() });
+    try { fs.mkdirSync(path.resolve("ps5"), { recursive: true }); } catch (_) {}
+    try { fs.writeFileSync(path.resolve("ps5/ps5pkg-status.json"), JSON.stringify(STATUS, null, 1)); } catch (_) {}
+  }
 
   function readRange(src, start, length) {
     const fd = fs.openSync(src, "r");
@@ -276,6 +284,8 @@
     if (entry.type !== "REPO") throw new Error(`${hex(BASE_REPO)} is a ${entry.type}, not a REPO`);
     const items = JSON.parse(repo.toString("utf8"));
     log(`base repository: ${repo.length} bytes, ${entry.refs} references, ${items.length} entries`);
+    saveStatus({ builder: BUILDER_VERSION, repoEntries: items.length, repoBytes: repo.length, patches: sources.length - 1,
+      sources: sources.map((p) => { try { return [p, fs.statSync(p).size]; } catch (_) { return [p, -1]; } }) });
     const dyn = { hash: DYNAMIC_REPO, sizeField: 0, stored: repo, raw: entry.raw, type: "REPO" };
     const pkg = readPackage(path.join(resources, "dynamic_resources_h3.rpkg"));
     const locale = JSON.parse(fs.readFileSync(path.join(resources, "locale.json"), "utf8"));
@@ -338,19 +348,55 @@
     return false;
   }
 
-  function findChunk0() {
-    const apps = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0`, `/system_ex/app/${t}`, `/mnt/sandbox/pfsmnt/${t}-app0`]);
+  // What a folder holds, in a few words for the report.
+  function whatIn(app) {
+    let names;
+    try { names = fs.readdirSync(app); } catch (e) { return `not readable (${e.code || e.message})`; }
+    const rt = child(app, "runtime");
+    if (!rt) return `no runtime/ (${names.slice(0, 10).join(" ") || "empty"})`;
+    const p = child(rt, "chunk0.rpkg");
+    if (!p) {
+      let r = [];
+      try { r = fs.readdirSync(rt); } catch (_) {}
+      return `runtime/ has no chunk0.rpkg (${r.slice(0, 8).join(" ")})`;
+    }
+    if (!isRpkg(p)) {
+      let head;
+      try { head = readRange(p, 0, 8).toString("hex"); } catch (e) { head = e.code || e.message; }
+      return `chunk0.rpkg is not an rpkg (first bytes ${head})`;
+    }
+    return "chunk0.rpkg found";
+  }
+
+  // report (optional): gets [folder, what it holds] for every candidate that exists.
+  function findChunk0(report) {
+    const apps = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0`, `/system_ex/app/${t}`, `/mnt/sandbox/pfsmnt/${t}-app0`,
+      `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`]);
+    for (const t of TITLES) try { apps.push(fs.readFileSync(`/user/app/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
     for (const root of DUMP_ROOTS) {
       let names = [];
       try { names = fs.readdirSync(root); } catch (_) {}
       for (const name of names) {
         const dir = `${root}/${name}`;
-        if (TITLES.some((t) => name.toUpperCase().includes(t)) || isGameDir(dir)) apps.push(dir, `${dir}/app0`);
+        if (TITLES.some((t) => name.toUpperCase().includes(t)) || isGameDir(dir)) {
+          apps.push(dir, `${dir}/app0`);
+        } else if (root.startsWith("/mnt/shadowmnt")) {
+          // ShadowMountPlus keeps some image kinds one folder deeper.
+          let inner = [];
+          try { inner = fs.statSync(dir).isDirectory() ? fs.readdirSync(dir) : []; } catch (_) {}
+          for (const n of inner) {
+            if (TITLES.some((t) => n.toUpperCase().includes(t)) || isGameDir(`${dir}/${n}`)) apps.push(`${dir}/${n}`, `${dir}/${n}/app0`);
+          }
+        }
       }
     }
-    for (const app of apps) {
+    for (const app of [...new Set(apps)]) {
       const p = chunk0In(app);
-      if (p && isRpkg(p)) return p;
+      if (p && isRpkg(p)) {
+        if (report) report.push([app, "chunk0.rpkg found"]);
+        return p;
+      }
+      if (report && fs.existsSync(app)) report.push([app, whatIn(app)]);
     }
     return undefined;
   }
@@ -375,15 +421,21 @@
       const resources = path.join(__dirname, "resources");
       const out = path.resolve("ps5/dynamic_resources_ps5.rpkg");
       const sigPath = out.replace(/\.rpkg$/, ".sig.json");
-      const chunk0 = findChunk0();
+      const tried = [];
+      const chunk0 = findChunk0(tried);
       if (!chunk0) {
-        if (lastError !== "nogame") {
-          const running = TITLES.filter((t) => fs.existsSync(`/mnt/sandbox/${t}_000/app0`));
+        // Said again whenever a game starts or stops: kyo's 1.038 ZSTD image (11-14) only got "not
+        // found yet" from before the game ran, never what its folders held once it did.
+        const running = TITLES.filter((t) => fs.existsSync(`/mnt/sandbox/${t}_000/app0`));
+        const key = `nogame:${running.join(",")}`;
+        if (lastError !== key) {
           log(`HITMAN 3 (${TITLES.join(" or ")}) game files not found yet; the package is built once they are (start the game)` +
-            (running.length ? `. ${running.join(", ")} is running but its app0 has no runtime/chunk0.rpkg: ${running.map((t) => {
-              try { return fs.readdirSync(`/mnt/sandbox/${t}_000/app0`).slice(0, 12).join(" "); } catch (e) { return e.message; } }).join("; ")}` : ""));
+            (running.length ? `. ${running.join(", ")} is running but no runtime/chunk0.rpkg was found` : ""));
+          for (const [dir, what] of tried) log(`  ${dir}: ${what}`);
+          if (!tried.length) log("  none of the game's folders exist on this console");
         }
-        lastError = "nogame";
+        lastError = key;
+        saveStatus({ state: running.length ? "game running, chunk0.rpkg not found" : "waiting for the game", running, tried, chunk0: null });
         return;
       }
       let sig;
@@ -396,11 +448,13 @@
         log(`building the PS5 resource package from ${chunk0.replace(/\/runtime\/chunk0\.rpkg$/, "")}`);
         buildPs5Package({ chunk0, out, resources });
         fs.writeFileSync(sigPath, sig);
+        saveStatus({ state: "built", chunk0, tried, error: null });
         lastError = "";
         log(`done in ${Date.now() - t0} ms`);
       } catch (e) {
         lastError = String(e && e.message);
         log(`could not build the PS5 resource package: ${e && e.stack ? e.stack : e}`);
+        saveStatus({ state: "build failed", error: lastError, chunk0, tried });
       }
     },
     build: buildPs5Package,

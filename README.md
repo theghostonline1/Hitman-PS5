@@ -43,21 +43,22 @@ files, straight from the console. It rebuilds it by itself after a game update.
 
 ## Install
 
-Grab both files from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
-`hitman-server-0.4.5.elf` and `hitman-qjs-0.4.5.elf`.
+Grab these from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
+`Hitman-PS5-PPSA99493.zip`, `hitman-server-0.5.0.elf` and `hitman-qjs-0.5.0.elf`.
 
-1. **Add both to Payload Manager.** Upload them in Payload Manager's web page
+1. **Install the app.** Unzip `Hitman-PS5-PPSA99493.zip` into `/data/homebrew` and mount it
+   like your other folder apps. It shows up in the Media tab as HITMAN 3 Online.
+2. **Add both .elf files to Payload Manager.** Upload them in Payload Manager's web page
    (they go to `local/hitman-server` and `local/hitman-qjs`).
-2. **Autoload hitman-server.** Add `local/hitman-server` to the autoload list.
-   It starts `hitman-qjs` by itself and restarts it if it ever stops.
-3. **Load it now.** Load `hitman-server` once, or reboot.
-4. **Start HITMAN 3.** You'll get a notification once the game is patched,
-   then it connects online.
+3. **Open the app and press Start the server.** Turn on Start with the console in
+   Settings and it's there after every reboot.
+4. **Start the game.** Press Start the game in the app, or start HITMAN 3 yourself once
+   the app says Ready for the game.
 
-That's it. No config file is needed.
+The app is a Media app, so it opens over the game without closing it. It shows what the server sees, and Report sends me the logs when something's wrong.
 
-Not using Payload Manager (etaHEN, OnionHEN and so on)? Then `hitman-server`
-can't start `hitman-qjs` for you, so autoload both payloads.
+Not using Payload Manager (etaHEN, OnionHEN and so on)? Autoload both payloads and start
+HITMAN 3 once they're running. The app still shows everything, it just can't start them for you.
 
 ## Coming from the computer backend
 
@@ -81,6 +82,9 @@ console.
 
 ## Troubleshooting
 
+- Open the app. The Server tab names what's wrong: a cut-off download, a game version the
+  server doesn't know, a crash. Report sends everything I need to fix it, and you get a
+  report number to post on Discord. Status is at [theghostonline.dev/srv](https://theghostonline.dev/srv).
 - `http://<ps5-ip>:8000/healthz` shows the payload version, whether the server
   is running, and the game's online state.
 - Logs on the PS5: `/data/hitman-server/server.log` and `/data/hitman-qjs/server.log`.
@@ -115,6 +119,10 @@ scripts/package-console.sh <version>               # both payloads and the sourc
 ```
 
 Both need ps5-payload-sdk v0.43+ with jansson, sqlite3 and curl.
+
+The app in `app/hitman-server` runs on [PS5 React](https://github.com/half144/ps5-react).
+`scripts/get-ps5-react.sh` fetches it and applies `app/ps5-react.patch`, then
+`npm run build -- --app-dir ../app/hitman-server` from `ps5-react` builds it.
 
 ## Support
 

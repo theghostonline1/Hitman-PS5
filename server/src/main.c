@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "hs.h"
+#include "diag.h"
 
 // Asks an instance already listening on the port to exit (loopback-only /admin/shutdown), so a
 // new build can be loaded over a running one without killing processes.
@@ -77,6 +78,8 @@ int main(int argc, char **argv) {
   mkdirs(g_cfg.data_dir);
   log_open(g_cfg.log_path, g_cfg.log_level);
   LOGI("%s %s starting, config %s, data %s", HS_NAME, HS_VERSION, config_path, g_cfg.data_dir);
+  diag_init(HS_NAME, HS_VERSION, g_cfg.data_dir, g_cfg.log_path, "hitman-server,hitman-qjs", g_cfg.title_id);
+  diag_on_status(app_status_fill);
   if (cfg_rc) {
     LOGE("invalid configuration in %s", config_path);
     notify("HITMAN local server: bad config.ini, see server.log");
@@ -101,7 +104,10 @@ int main(int argc, char **argv) {
     usleep(100 * 1000);
   }
   LOGI("listening on %s:%d, game ver %s, rpc version %s", g_cfg.bind, g_cfg.port, g_cfg.game_ver, g_cfg.rpc_version);
-  if (g_cfg.upstream[0]) LOGI("proxy mode: game requests go to %s", g_cfg.upstream);
+  if (g_cfg.upstream[0]) {
+    LOGI("proxy mode: game requests go to %s", g_cfg.upstream);
+    proxy_load_token();
+  }
   claim_generation();
 
   backend_watch_start();

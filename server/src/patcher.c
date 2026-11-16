@@ -5,6 +5,7 @@
 //   online_VersionConfigDomain (char[256])            set to "<domain>" once static init filled it
 // Every target is compared with the expected bytes first; nothing is written to another build.
 #include "hs.h"
+#include "diag.h"
 
 #ifndef __PROSPERO__
 
@@ -139,7 +140,10 @@ static void set_status(const char *fmt, ...) {
   bool changed = strcmp(buf, g_status) != 0;
   memcpy(g_status, buf, sizeof(g_status));
   pthread_mutex_unlock(&g_status_lock);
-  if (changed) LOGD("patcher: %s", buf);
+  if (changed) {
+    LOGD("patcher: %s", buf);
+    diag_phase("%s", buf);
+  }
 }
 
 void patcher_status(char *out, size_t n) {
@@ -171,6 +175,10 @@ static const char *state_name(int s) {
   return s >= 0 && s < 40 && N[s] ? N[s] : "?";
 }
 
+// The game is stopped while a Media app (the console app) is in front: its memory reads back
+// zeros or stale pages and writes don't land, so the patcher waits (console 11-16).
+static bool g_game_stopped;
+
 static pid_t find_game(void) {
   int    mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
   size_t size = 0;
@@ -194,6 +202,7 @@ static pid_t find_game(void) {
       seen++;
       if (rc == 0 && title_wanted(info.title_id)) {
         found = ki->ki_pid;
+        g_game_stopped = ki->ki_stat == SSTOP;
         snprintf(g_title, sizeof(g_title), "%.9s", info.title_id);
         break;
       }
@@ -245,6 +254,12 @@ static int check(pid_t pid, intptr_t base, const patch_t *p) {
   size_t n = strlen(p->orig) + 1;
   char cur[32], repl[32];
   if (mem_read(pid, base + p->va, cur, n)) return -1;
+  // A suspended game (a Media app in front) reads back zeros: not readable yet, not another build.
+  {
+    size_t z = 0;
+    while (z < n && !cur[z]) z++;
+    if (z == n) return -1;
+  }
   memset(repl, 0, sizeof(repl));
   memcpy(repl, p->repl, strlen(p->repl));
   if (!memcmp(cur, repl, n)) return 1;
@@ -424,6 +439,10 @@ static pid_t    g_hooked_pid = -1;
 // failed and all were in 250 ms later). Only one still failing after HOOK_GIVE_UP ticks (~3 s) is an error.
 #define HOOK_GIVE_UP 30
 static int      g_hook_fails[NHOOKS];
+static bool     g_hook_done[NHOOKS];      // pointed at its stub once in this process
+static intptr_t g_hook_seen[NHOOKS];      // the value a rebound slot was last seen holding
+static int64_t  g_hook_seen_at[NHOOKS];   // and since when
+#define REBIND_SETTLE_US (3 * 1000000)
 static int      g_hook_retries;
 static intptr_t g_stub_addr[NHOOKS];
 static size_t   g_stub_used;       // bytes of the stub area the PSN stubs use
@@ -619,6 +638,8 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     g_ent_state = 0;  // the entitlement hook is installed later, once the game binds that function
     g_hooked_pid = pid;
     memset(g_hook_fails, 0, sizeof(g_hook_fails));
+    memset(g_hook_done, 0, sizeof(g_hook_done));
+    memset(g_hook_seen, 0, sizeof(g_hook_seen));
     g_hook_retries = 0;
     LOGI("patcher: %zu bytes of PSN stubs at 0x%lx", code.n, (long)(base + g_build->stub_area));
   }
@@ -628,11 +649,25 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     if (!g_stub_addr[i]) continue;
     intptr_t slot = base + g_build->got[i], now = 0;
     if (mem_read(pid, slot, &now, sizeof(now))) continue;
+    // A suspended game (the console app or another Media app in front) reads back zeros: nothing to
+    // point back, and no write would land (console 11-16: 14 hooks "failed" behind the app).
+    if (!now) continue;
     if (now == g_stub_addr[i]) {
       g_hook_fails[i] = 0;  // a write whose protection restore failed still went in
+      g_hook_done[i] = true;
       continue;
     }
+    // A slot the dynamic linker rebound (a library loading binds every jmpslot to it) is pointed back
+    // only once its new value has held for REBIND_SETTLE_US: the linker relocates the next library onto
+    // the same GOT page right after, and a write landing in that moment made its copyout fail and the
+    // game die with SIGBUS (console 11-16, libSceSaveDataDialog onto 0x2894000).
+    if (g_hook_done[i]) {
+      int64_t t = now_micros();
+      if (now != g_hook_seen[i]) { g_hook_seen[i] = now; g_hook_seen_at[i] = t; continue; }
+      if (t - g_hook_seen_at[i] < REBIND_SETTLE_US) continue;
+    }
     if (mem_write(pid, slot, &g_stub_addr[i], sizeof(intptr_t)) == 0) {
+      g_hook_done[i] = true;
       set++;
       // A slot still pointing into the eboot is unresolved (lazy binding): the game has not called
       // it yet. One pointing into a library means it was called before the hook.
@@ -646,7 +681,7 @@ static int psn_hooks(pid_t pid, intptr_t base) {
       if (++g_hook_fails[i] == 1)
         LOGI("patcher: %s not hooked yet (its GOT page is busy), retrying", g_hooks[i].name);
       else if (g_hook_fails[i] == HOOK_GIVE_UP)
-        LOGE("patcher: hooking %s still fails after %d tries; it keeps the game's own function",
+        LOGW("patcher: hooking %s still fails after %d tries; it keeps the game's own function for now",
              g_hooks[i].name, HOOK_GIVE_UP);
     }
   }
@@ -768,6 +803,11 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
           if (state[i] < 0) ours = false;
         }
         readable |= all_read;
+        if (all_read) {
+          static const char *const WORD[] = {"other bytes", "unreadable", "original", "patched"};
+          diag_site(BUILDS[b].version, "%s %s, %s %s, %s %s", p[0].what, WORD[state[0] + 2], p[1].what,
+                    WORD[state[1] + 2], p[2].what, WORD[state[2] + 2]);
+        }
         if (ours) {
           match = &BUILDS[b];
           memcpy(patches, p, sizeof(p));
@@ -867,6 +907,7 @@ static void verify_patch(pid_t pid, intptr_t base) {
 
 static void *patcher_main(void *arg) {
   (void)arg;
+  bool was_stopped = false;
   pid_t    handled = -1;
   intptr_t base = 0;
   int      last_state = -1000, attempts = 0, ticks = 0;
@@ -874,16 +915,31 @@ static void *patcher_main(void *arg) {
   for (;;) {
     pid_t pid = find_game();
     if (pid <= 0) {
+      if (handled > 0) diag_game(0, NULL);
       handled = -1;
       base = 0;
       usleep(500 * 1000);
       continue;
     }
     if (pid != handled) {  // a new game process
+      if (handled > 0) diag_game(0, NULL);
+      diag_sites_clear();
+      diag_game(pid, g_title);
       handled = pid;
       base = 0;
       attempts = 0;
       final = false;
+      last_state = -1000;
+    }
+    if (g_game_stopped) {
+      set_status("pid %d is suspended behind an app, waiting", pid);
+      was_stopped = true;
+      usleep(500 * 1000);
+      continue;
+    }
+    if (was_stopped) {  // back in front: say the state again
+      was_stopped = false;
+      set_status("pid %d is back in front", pid);
       last_state = -1000;
     }
     // A patch that did not complete is tried again (a few times, a few seconds apart) instead
@@ -920,6 +976,7 @@ static void *patcher_main(void *arg) {
            domain);
       set_status("pid %d patched for http://%s; online state %d (%s)", pid, g_cfg.patch_domain, state,
                  state_name(state));
+      diag_set("onlineState", "%d %s", state, state_name(state));
       last_state = state;
     }
     usleep(100 * 1000);
