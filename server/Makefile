@@ -89,7 +89,7 @@ build/qjs_files.S: build/qjs_files.c
 
 $(QJS_ELF): src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h src/qjs_embed.h src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c build/qjs_files.S $(QJS_LIB)
 	@test -n "$(PS5_SDK)" || { echo "no ps5-payload-sdk; set PS5_SDK"; exit 1; }
-	$(PS5_SDK)/bin/prospero-clang $(QJS_CFLAGS) -DHS_HAVE_CURL -DHS_CA_BUNDLE -isystem $(PS5_SDK)/target/user/homebrew/include \
+	$(PS5_SDK)/bin/prospero-clang $(QJS_CFLAGS) -DHS_HAVE_CURL -DHS_HAVE_ZSTD -DHS_CA_BUNDLE -isystem $(PS5_SDK)/target/user/homebrew/include \
 	  -o $@ src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c $(CURDIR)/build/qjs_files.S $(QJS_LIB) \
 	  -lcurl -lssl -lcrypto -lz -lzstd -lpsl -lSceUserService
 
@@ -97,7 +97,7 @@ $(QJS_ELF): src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h src/qjs_
 qjs-host: $(QJS_HOST)
 $(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h $(QJS_LIB)
 	@mkdir -p build
-	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL $$(curl-config --cflags) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs)
+	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL -DHS_HAVE_ZSTD $$(curl-config --cflags) $$(pkg-config --cflags libzstd) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs) $$(pkg-config --libs libzstd)
 
 .PHONY: qjs-host
 

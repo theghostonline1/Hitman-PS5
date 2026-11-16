@@ -48,7 +48,7 @@ static void notify(const char *fmt, ...) {
 
 #define DATA_DIR "/data/hitman-qjs"
 #ifndef HQ_VERSION
-#define HQ_VERSION "0.5.1"
+#define HQ_VERSION "0.5.2"
 #endif
 #define DEFAULT_PORT 8411
 

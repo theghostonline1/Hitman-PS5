@@ -38,6 +38,10 @@
   }
 
   function readRange(src, start, length) {
+    if (!fs.existsSync(src)) {
+      const hit = packedFile(src);
+      if (hit) return packRead(hit, start, length);
+    }
     const fd = fs.openSync(src, "r");
     try {
       const b = Buffer.alloc(length);
@@ -93,6 +97,198 @@
     return out;
   }
 
+  // ---- games packed by ps5-dump-forge ----------------------------------------------------------
+  // ps5-dump-forge packs everything but executables and sce_sys into asset packs that ampr-emu-ng
+  // (fakelib/libSceAmpr.sprx) serves to the game: zstd (ampr_zstd.index + ampr_zstd-NNN.pak, its
+  // default) or LZ4 (ampr_assets.index + ampr_assets-NNN.pak). runtime/*.rpkg go into the packs too,
+  // so they aren't files on disk any more: kyo's 1.038 zstd copy (11-14) was online while ps5pkg
+  // never found chunk0.rpkg. They're read from the packs here. zstd layout: ampr-emu-ng
+  // docs/zstd-format.md; LZ4 (AMPRPAK4): as our LZ4 engine's ampr_pack.c writes and reads it.
+  const PACK_INDEXES = [["ampr_zstd.index", "zstd"], ["ampr_assets.index", "lz4"]];
+  const PACKS = new Map();   // game root -> { key, pack }; key = index name, size and date
+  const CHUNKS = new Map();  // decoded chunks, "<root>|<chunk>" -> Buffer, the 16 used last
+
+  const u64 = (b, o) => b.readUInt32LE(o) + b.readUInt32LE(o + 4) * 4294967296;
+
+  function checkCrc(b, name, payloadCrcAt, headerCrcAt, zeroFrom, zeroTo, headerSize) {
+    const head = Buffer.from(b.subarray(0, headerSize));
+    head.fill(0, zeroFrom, zeroTo);
+    if (crc32(head) !== b.readUInt32LE(headerCrcAt)) throw new Error(`${name}: header checksum does not match`);
+    if (crc32(b.subarray(headerSize)) !== b.readUInt32LE(payloadCrcAt)) throw new Error(`${name}: checksum does not match`);
+  }
+
+  // Paths inside a pack are relative to the game folder ("runtime/chunk0.rpkg"); LZ4 indexes keep
+  // the /app0/ form. Looked up without case, like the runtime does.
+  const relPath = (p) => p.replace(/^\/app0\//, "").replace(/^\/+/, "");
+
+  function readZstdIndex(root, file) {
+    const b = fs.readFileSync(file), name = "ampr_zstd.index";
+    if (b.length < 128 || b.toString("latin1", 0, 8) !== "AMPRZPK1" || b.readUInt32LE(8) !== 1 || b.readUInt32LE(12) !== 128)
+      throw new Error(`${name}: not a version 1 AMPRZPK1 index`);
+    if (b[16] !== 18) throw new Error(`${name}: chunk size 2^${b[16]}, only 256 KiB chunks exist`);
+    const volumes = b.readUInt32LE(20), files = u64(b, 40), chunks = u64(b, 48);
+    const filesOff = u64(b, 56), chunksOff = u64(b, 64), volsOff = u64(b, 72), strOff = u64(b, 80), strLen = u64(b, 88);
+    if (filesOff !== 128 || chunksOff !== filesOff + files * 32 || volsOff !== chunksOff + chunks * 8 ||
+        strOff !== volsOff + volumes * 8 || strOff + strLen !== b.length) throw new Error(`${name}: its tables don't line up`);
+    checkCrc(b, name, 112, 116, 112, 120, 128);
+    const map = new Map();
+    for (let i = 0; i < files; i++) {
+      const r = filesOff + i * 32, at = strOff + b.readUInt32LE(r + 20);
+      const p = b.toString("utf8", at, at + b.readUInt16LE(r + 24));
+      if (!map.has(p.toLowerCase())) map.set(p.toLowerCase(), { path: p, size: u64(b, r + 8), first: b.readUInt32LE(r + 16), shift: 18 });
+    }
+    const vols = [];
+    for (let v = 0; v < volumes; v++) vols.push(`${root}/ampr_zstd-${String(v).padStart(3, "0")}.pak`);
+    const table = Buffer.from(b.subarray(chunksOff, chunksOff + chunks * 8));
+    return {
+      root, kind: "zstd", index: name, files: map, chunks,
+      chunk(i) {
+        const lo = table.readUInt32LE(i * 8), hi = table.readUInt32LE(i * 8 + 4);
+        return { file: vols[hi & 0xfff], off: lo, stored: ((hi >>> 12) & 0x3ffff) + 1, codec: hi >>> 30 };
+      },
+    };
+  }
+
+  function readLz4Index(root, file) {
+    const b = fs.readFileSync(file), name = "ampr_assets.index";
+    if (b.length < 128 || b.toString("latin1", 0, 8) !== "AMPRPAK4" || b.readUInt32LE(8) !== 4 || b.readUInt32LE(12) !== 128 ||
+        b.readUInt32LE(20) !== 0x01020304) throw new Error(`${name}: not a version 4 AMPRPAK4 index`);
+    const files = u64(b, 40), chunks = u64(b, 48), packs = b.readUInt32LE(56);
+    const fileRec = b.readUInt32LE(60), chunkRec = b.readUInt32LE(64), packRec = b.readUInt32LE(68);
+    const filesOff = u64(b, 72), chunksOff = u64(b, 80), packsOff = u64(b, 88), strOff = u64(b, 96), strLen = u64(b, 104);
+    if (fileRec !== 48 || chunkRec !== 12 || packRec !== 32 || filesOff !== 128 || chunksOff !== filesOff + files * 48 ||
+        packsOff !== chunksOff + chunks * 12 || strOff !== packsOff + packs * 32 || strOff + strLen !== b.length)
+      throw new Error(`${name}: its tables don't line up`);
+    checkCrc(b, name, 112, 116, 116, 120, 128);
+    const str = (off, len) => b.toString("utf8", strOff + off, strOff + off + len);
+    const map = new Map();
+    for (let i = 0; i < files; i++) {
+      const r = filesOff + i * 48;
+      if (!(b.readUInt32LE(r + 40) & 1)) continue;  // loose: the file is on disk
+      const p = relPath(str(b.readUInt32LE(r + 32), b.readUInt32LE(r + 36)));
+      if (!map.has(p.toLowerCase())) map.set(p.toLowerCase(), { path: p, size: u64(b, r + 8), first: b.readUInt32LE(r + 24), shift: b[r + 44] });
+    }
+    const vols = [];
+    for (let v = 0; v < packs; v++) {
+      const r = packsOff + v * 32;
+      vols.push(`${root}/${str(b.readUInt32LE(r + 16), b.readUInt32LE(r + 20))}`);
+    }
+    const table = Buffer.from(b.subarray(chunksOff, chunksOff + chunks * 12));
+    return {
+      root, kind: "lz4", index: name, files: map, chunks,
+      chunk(i) {
+        const lo = table.readUInt32LE(i * 12), hi = table.readUInt32LE(i * 12 + 4), desc = table.readUInt32LE(i * 12 + 8);
+        return { file: vols[hi >>> 16], off: lo + (hi & 0xffff) * 4294967296, stored: (desc & 0xfffff) + 1, codec: (desc >>> 20) & 3 };
+      },
+    };
+  }
+
+  // The pack index in a game folder, or null. Parsed again only when the index file changes.
+  function packAt(root) {
+    for (const [name, kind] of PACK_INDEXES) {
+      const file = `${root}/${name}`;
+      const st = fs.statSync(file, { throwIfNoEntry: false });
+      if (!st || !st.isFile()) continue;
+      const key = `${name}|${st.size}|${st.mtimeMs}`;
+      const hit = PACKS.get(root);
+      if (hit && hit.key === key) return hit.pack;
+      let pack;
+      try { pack = kind === "zstd" ? readZstdIndex(root, file) : readLz4Index(root, file); }
+      catch (e) { pack = { root, kind, index: name, files: new Map(), error: e.message }; log(`${root}: ${e.message}`); }
+      pack.mtimeMs = st.mtimeMs;
+      PACKS.set(root, { key, pack });
+      return pack;
+    }
+    return null;
+  }
+
+  // [pack, p relative to its game folder] for the closest folder at or above p with a pack index.
+  function packRoot(p) {
+    p = p.replace(/\/+$/, "");
+    for (let dir = p, i = 0; i < 6 && dir.length > 1; i++, dir = path.dirname(dir)) {
+      const pack = packAt(dir);
+      if (pack) return [pack, dir === p ? "" : p.slice(dir.length + 1)];
+    }
+    return [null, ""];
+  }
+
+  function packedFile(p) {
+    const [pack, rel] = packRoot(p);
+    const rec = pack && rel && pack.files.get(rel.toLowerCase());
+    return rec ? { pack, rec } : undefined;
+  }
+
+  // Names of the packed files and folders right inside dir (dir need not exist on disk).
+  function packedNames(dir) {
+    const [pack, rel] = packRoot(dir);
+    if (!pack) return [];
+    const prefix = rel ? rel.toLowerCase() + "/" : "";
+    const names = new Set();
+    for (const [lower, rec] of pack.files) if (lower.startsWith(prefix)) names.add(rec.path.slice(prefix.length).split("/")[0]);
+    return [...names];
+  }
+
+  function zstdDecompress(src, size) {
+    if (!__host.zstd) throw new Error("this hitman-qjs can't read zstd packs");
+    const r = __host.zstd(src, size);
+    if (!r) throw new Error(`zstd: chunk does not decode to ${size} bytes`);
+    return Buffer.from(r.buffer, r.byteOffset, r.length);
+  }
+
+  function packChunk({ pack, rec }, i) {
+    const block = 2 ** rec.shift, raw = Math.min(block, rec.size - i * block), n = rec.first + i;
+    const key = `${pack.root}|${n}`;
+    let data = CHUNKS.get(key);
+    if (data) { CHUNKS.delete(key); CHUNKS.set(key, data); return data; }
+    if (n >= pack.chunks) throw new Error(`${rec.path}: chunk ${n} is past the end of ${pack.index}`);
+    const c = pack.chunk(n);
+    if (!c.file) throw new Error(`${rec.path}: chunk ${n} names a pack file the index doesn't list`);
+    const stored = readRange(c.file, c.off, c.stored);
+    if (c.codec === 0) {
+      if (c.stored !== raw) throw new Error(`${rec.path}: raw chunk ${n} holds ${c.stored} bytes, expected ${raw}`);
+      data = stored;
+    } else if (c.codec === 1) {
+      data = pack.kind === "zstd" ? zstdDecompress(stored, raw) : lz4Decompress(stored, raw);
+    } else throw new Error(`${rec.path}: chunk ${n} has unknown codec ${c.codec}`);
+    CHUNKS.set(key, data);
+    if (CHUNKS.size > 16) CHUNKS.delete(CHUNKS.keys().next().value);
+    return data;
+  }
+
+  function packRead(hit, start, length) {
+    if (hit.pack.error) throw new Error(`${hit.pack.root}/${hit.pack.index}: ${hit.pack.error}`);
+    if (start < 0 || start + length > hit.rec.size)
+      throw new Error(`${hit.rec.path}: short read at ${start} (file is ${hit.rec.size} bytes, packed)`);
+    const out = Buffer.alloc(length), block = 2 ** hit.rec.shift;
+    for (let o = 0; o < length;) {
+      const pos = start + o, i = Math.floor(pos / block), data = packChunk(hit, i), inChunk = pos - i * block;
+      const n = Math.min(length - o, data.length - inChunk);
+      data.copy(out, o, inChunk, inChunk + n);
+      o += n;
+    }
+    return out;
+  }
+
+  // The fs calls below see packed files and folders as if they were on disk.
+  function exists(p) {
+    return fs.existsSync(p) || !!packedFile(p) || packedNames(p).length > 0;
+  }
+  function listDir(dir) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch (_) {}
+    const seen = new Set(names.map((n) => n.toLowerCase()));
+    for (const n of packedNames(dir)) if (!seen.has(n.toLowerCase())) { names.push(n); seen.add(n.toLowerCase()); }
+    return names;
+  }
+  // [size, mtime ms]; packed files take the pack index's date.
+  function sizeOf(p) {
+    const st = fs.statSync(p, { throwIfNoEntry: false });
+    if (st) return [st.size, st.mtimeMs];
+    const hit = packedFile(p);
+    if (hit) return [hit.rec.size, hit.pack.mtimeMs];
+    throw new Error(`${p}: no such file`);
+  }
+
   let indexCache = new Map();
   function loadIndex(src) {
     if (!indexCache.has(src)) {
@@ -136,15 +332,13 @@
   // probe once missed the patch beside chunk0.rpkg in the game's sandbox, and the items from every
   // update went missing.
   function gameSources(chunk0) {
-    const size = fs.statSync(chunk0).size;
+    const [size] = sizeOf(chunk0);
     const patches = new Map();
     for (const dir of [path.dirname(chunk0), ...updateDirs().map((d) => child(d, "runtime"))]) {
       if (!dir) continue;
       const own = child(dir, "chunk0.rpkg");
-      if (own && fs.statSync(own).size !== size) continue;  // another build of the game
-      let names = [];
-      try { names = fs.readdirSync(dir); } catch (_) {}
-      for (const name of names) {
+      if (own && sizeOf(own)[0] !== size) continue;  // another build of the game
+      for (const name of listDir(dir)) {
         const m = /^chunk0patch(\d+)\.rpkg$/i.exec(name);
         if (m && !patches.has(+m[1])) patches.set(+m[1], `${dir}/${name}`);
       }
@@ -277,6 +471,8 @@
     indexCache = new Map();
     const sources = gameSources(chunk0);
     log(`game packages: ${sources.join(", ")}`);
+    const hit = fs.existsSync(chunk0) ? undefined : packedFile(chunk0);
+    if (hit) log(`the game's files are in ${hit.pack.kind} packs, read through ${hit.pack.root}/${hit.pack.index}`);
     if (sources.length === 1) log("no chunk0patchN.rpkg found: on an updated game the items from its updates will be missing");
     const repoSrc = resolve(sources, BASE_REPO);
     if (!repoSrc) throw new Error(`${hex(BASE_REPO)} is not in the game's packages`);
@@ -285,7 +481,7 @@
     const items = JSON.parse(repo.toString("utf8"));
     log(`base repository: ${repo.length} bytes, ${entry.refs} references, ${items.length} entries`);
     saveStatus({ builder: BUILDER_VERSION, repoEntries: items.length, repoBytes: repo.length, patches: sources.length - 1,
-      sources: sources.map((p) => { try { return [p, fs.statSync(p).size]; } catch (_) { return [p, -1]; } }) });
+      sources: sources.map((p) => { try { return [p, sizeOf(p)[0]]; } catch (_) { return [p, -1]; } }) });
     const dyn = { hash: DYNAMIC_REPO, sizeField: 0, stored: repo, raw: entry.raw, type: "REPO" };
     const pkg = readPackage(path.join(resources, "dynamic_resources_h3.rpkg"));
     const locale = JSON.parse(fs.readFileSync(path.join(resources, "locale.json"), "utf8"));
@@ -333,8 +529,9 @@
 
   // dir/name, matched without case when that exact name isn't there (some dumps have Runtime/)
   function child(dir, name) {
-    if (fs.existsSync(`${dir}/${name}`)) return `${dir}/${name}`;
-    try { const n = fs.readdirSync(dir).find((x) => x.toLowerCase() === name); return n && `${dir}/${n}`; } catch (_) { return undefined; }
+    if (exists(`${dir}/${name}`)) return `${dir}/${name}`;
+    const n = listDir(dir).find((x) => x.toLowerCase() === name);
+    return n && `${dir}/${n}`;
   }
 
   function chunk0In(app) {
@@ -352,20 +549,18 @@
   function whatIn(app) {
     let names;
     try { names = fs.readdirSync(app); } catch (e) { return `not readable (${e.code || e.message})`; }
+    const pack = packAt(app);
+    const packs = pack ? `, ${pack.kind} packs (${pack.index}${pack.error ? `: ${pack.error}` : `, ${pack.files.size} packed files`})` : "";
     const rt = child(app, "runtime");
-    if (!rt) return `no runtime/ (${names.slice(0, 10).join(" ") || "empty"})`;
+    if (!rt) return `no runtime/ (${names.slice(0, 10).join(" ") || "empty"})${packs}`;
     const p = child(rt, "chunk0.rpkg");
-    if (!p) {
-      let r = [];
-      try { r = fs.readdirSync(rt); } catch (_) {}
-      return `runtime/ has no chunk0.rpkg (${r.slice(0, 8).join(" ")})`;
-    }
+    if (!p) return `runtime/ has no chunk0.rpkg (${listDir(rt).slice(0, 8).join(" ")})${packs}`;
     if (!isRpkg(p)) {
       let head;
       try { head = readRange(p, 0, 8).toString("hex"); } catch (e) { head = e.code || e.message; }
-      return `chunk0.rpkg is not an rpkg (first bytes ${head})`;
+      return `chunk0.rpkg is not an rpkg (first bytes ${head})${packs}`;
     }
-    return "chunk0.rpkg found";
+    return `chunk0.rpkg found${fs.existsSync(p) ? "" : ` in the ${pack ? pack.kind : ""} packs`}`;
   }
 
   // report (optional): gets [folder, what it holds] for every candidate that exists.
@@ -401,7 +596,7 @@
     return undefined;
   }
 
-  const stamp = (p) => { try { const st = fs.statSync(p); return [p.split("/").pop(), st.size, Math.floor(st.mtimeMs / 1000)]; } catch (_) { return [p.split("/").pop(), -1, 0]; } };
+  const stamp = (p) => { try { const [size, mtime] = sizeOf(p); return [p.split("/").pop(), size, Math.floor(mtime / 1000)]; } catch (_) { return [p.split("/").pop(), -1, 0]; } };
 
   function signature(chunk0, resources) {
     // The game's packages by name/size/date (not path: the same files show under several mounts),
@@ -459,5 +654,7 @@
     },
     build: buildPs5Package,
     findChunk0,
+    // for tests/ps5pkg_packs.py
+    whatIn, readRange, listDir, chunk0In, sizeOf,
   };
 })();

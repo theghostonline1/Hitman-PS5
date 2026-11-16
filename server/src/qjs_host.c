@@ -319,6 +319,24 @@ static JSValue host_lz4(JSContext *ctx, JSValueConst t, int argc, JSValueConst *
   return ret;
 }
 
+#ifdef HS_HAVE_ZSTD
+#include <zstd.h>
+// One zstd frame (a chunk of a game packed into zstd packs by ps5-dump-forge, read by ps5pkg.js).
+// Returns null when it does not decode to exactly `size` bytes.
+static JSValue host_zstd(JSContext *ctx, JSValueConst t, int argc, JSValueConst *argv) {
+  uint8_t *src; size_t n;
+  double dsize = 0;
+  if (get_bytes(ctx, argv[0], &src, &n) != 0 || JS_ToFloat64(ctx, &dsize, argv[1]) || dsize < 0 || dsize > 64.0 * 1024 * 1024) return JS_NULL;
+  size_t size = (size_t)dsize;
+  uint8_t *out = malloc(size ? size : 1);
+  if (!out) return JS_ThrowOutOfMemory(ctx);
+  size_t r = ZSTD_decompress(out, size, src, n);
+  JSValue ret = (!ZSTD_isError(r) && r == size) ? make_u8(ctx, out, size) : JS_NULL;
+  free(out);
+  return ret;
+}
+#endif
+
 // UTF-8 <-> string natively (Buffer.toString / TextDecoder / Buffer.from(string) in JS were the
 // slowest part of reading big JSON files).
 // WHATWG Encoding Standard UTF-8 decoder (what Node's Buffer#toString and TextDecoder do): each
@@ -829,6 +847,9 @@ static void install_host(JSContext *ctx) {
   FN("fstat", host_fstat, 1);
   FN("closeFd", host_close_fd, 1);
   FN("lz4", host_lz4, 2);
+#ifdef HS_HAVE_ZSTD
+  FN("zstd", host_zstd, 2);
+#endif
   FN("utf8Decode", host_utf8_decode, 1);
   FN("utf8Encode", host_utf8_encode, 1);
   FN("cwd", host_cwd, 0);
