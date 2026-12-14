@@ -453,6 +453,22 @@ static void fail(http_res_t *res, int status, const char *error, const char *det
   http_res_error(res, status, error, detail);
 }
 
+// 404s the game gets on every session and plays fine without: it looks for optional files next to
+// the resource package (the folder itself, _title.json, _image.json, _packageid.json, and the arcade
+// page's menusystem/data/isheritage.json), and Peacock has no achievements sync. Logged as debug, so
+// the Activity log's warnings show real problems only. The access log still lists them.
+static bool routine_miss(const char *method, const char *path, int status) {
+  if (status != 404) return false;
+  if (str_ieq(method, "POST") && str_ieq(path, "/authentication/api/userchannel/ProfileService/SynchroniseAchievements"))
+    return true;
+  if (!str_ieq(method, "GET") || !str_iprefix(path, "/resources-")) return false;
+  const char *rest = strchr(path + 1, '/');
+  if (!rest) return true;  // the folder itself, /resources-8-25
+  rest++;
+  return str_ieq(rest, "_title.json") || str_ieq(rest, "_image.json") || str_ieq(rest, "_packageid.json") ||
+         str_ieq(rest, "menusystem/data/isheritage.json");
+}
+
 void proxy_forward(http_req_t *req, http_res_t *res) {
   const char *via = http_header(req, "Via");
   if (via && strstr(via, HS_NAME)) {
@@ -579,7 +595,10 @@ void proxy_forward(http_req_t *req, http_res_t *res) {
   if (status >= 400) {
     char pv[300];
     preview(body.p ? body.p : "", body.len, pv, sizeof(pv));
-    LOGW("proxy: upstream answered %s %s with %d in %ld ms: %s", method, req->path, status, ms, pv);
+    if (routine_miss(method, req->path, status))
+      LOGD("proxy: upstream answered %s %s with %d in %ld ms (expected): %s", method, req->path, status, ms, pv);
+    else
+      LOGW("proxy: upstream answered %s %s with %d in %ld ms: %s", method, req->path, status, ms, pv);
   } else if (g_cfg.log_level <= LOG_DEBUG) {
     char pv[400] = "";
     if (!str_ieq(req->path, "/oauth/token")) preview(body.p ? body.p : "", body.len, pv, sizeof(pv));
