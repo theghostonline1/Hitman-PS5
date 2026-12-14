@@ -92,6 +92,76 @@ bool proxy_session_token(char *out, size_t n) {
   return ok;
 }
 
+// ------------------------------------------------------------------ PSN identity
+// When the patcher writes its PSN stubs without the real getters (its libSceNpManager lookup failed),
+// the game logs in with the fallback identity and Peacock makes a second, empty profile for it
+// (server.log 12-13: "libSceNpManager not found, real getters 0 0 0", then "Create new profile").
+// The identity of the last real login is kept here so the fallback can use it instead.
+
+static void identity_path(char *out, size_t n) { snprintf(out, n, "%s/psn_identity", g_cfg.data_dir); }
+
+static bool all_digits(const char *s) {
+  if (!*s) return false;
+  for (; *s; s++)
+    if (*s < '0' || *s > '9') return false;
+  return true;
+}
+
+static bool online_id_ok(const char *s) {
+  size_t n = strlen(s);
+  if (n < 3 || n > 16) return false;
+  for (; *s; s++)
+    if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == '-' || *s == '_'))
+      return false;
+  return true;
+}
+
+bool proxy_last_psn_identity(char account_id[24], char online_id[17]) {
+  char path[600], line[128] = "";
+  identity_path(path, sizeof(path));
+  FILE *f = fopen(path, "r");
+  if (!f) return false;
+  bool ok = fgets(line, sizeof(line), f) != NULL;
+  fclose(f);
+  char acc[32] = "", oid[32] = "";
+  if (!ok || sscanf(line, "%31s %31s", acc, oid) < 1 || !all_digits(acc) || strlen(acc) > 20) return false;
+  snprintf(account_id, 24, "%s", acc);
+  snprintf(online_id, 17, "%s", online_id_ok(oid) ? oid : "");
+  return true;
+}
+
+// Called for a successful external_psn login from the game. A login with the patcher's own fallback
+// account id is reported, not remembered: that is the case this file exists to repair.
+static void remember_psn_identity(const char *account_id, const char *online_id) {
+  if (!all_digits(account_id) || strlen(account_id) > 20) return;
+  uint64_t fallback = patcher_fallback_account();
+  if (fallback && strtoull(account_id, NULL, 10) == fallback) {
+    char last[24], last_oid[17];
+    if (!proxy_last_psn_identity(last, last_oid) || strcmp(last, account_id))
+      LOGW("proxy: the game logged in with the patcher's fallback PSN identity (%s); its progress goes to the profile of "
+           "that account id, not the console user's own (set psn_account_id in config.ini to pin one)",
+           account_id);
+    return;
+  }
+  char last[24] = "", last_oid[17] = "";
+  bool had = proxy_last_psn_identity(last, last_oid);
+  const char *oid = online_id && online_id_ok(online_id) ? online_id : "";
+  if (had && !strcmp(last, account_id) && !strcmp(last_oid, oid)) return;
+  char path[600], tmp[620];
+  identity_path(path, sizeof(path));
+  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  FILE *f = fopen(tmp, "w");
+  if (!f) return;
+  fprintf(f, "%s %s\n", account_id, oid);
+  fclose(f);
+  rename(tmp, path);
+  if (had && strcmp(last, account_id))
+    LOGW("proxy: the game logged in as PSN account %s (was %s); the fallback identity follows it from now on", account_id,
+         last);
+  else
+    LOGI("proxy: PSN account %s%s%s remembered for the patcher's fallback identity", account_id, oid[0] ? " / " : "", oid);
+}
+
 // ------------------------------------------------------------------ growable buffer
 
 typedef struct {
@@ -460,6 +530,17 @@ void proxy_forward(http_req_t *req, http_res_t *res) {
     return;
   }
 
+  // A PSN login: note the profiles Peacock has now, so a new one it makes for this login is noticed.
+  char grant[64] = "", psn_userid[32] = "", psn_onlineid[32] = "";
+  char profiles_before[4096] = "";
+  bool have_before = false;
+  if (req->peer_loopback && str_ieq(req->path, "/oauth/token") && req->body_len) {
+    http_form_get(req->body, "grant_type", grant, sizeof(grant));
+    http_form_get(req->body, "psn_userid", psn_userid, sizeof(psn_userid));
+    http_form_get(req->body, "psn_onlineid", psn_onlineid, sizeof(psn_onlineid));
+    if (!strcmp(grant, "external_psn")) have_before = profiles_snapshot(profiles_before, sizeof(profiles_before));
+  }
+
   // The game's own token, when it came without one (see the top of this file).
   char token[4096];
   bool attach = req->peer_loopback && !http_header(req, "Authorization") && proxy_session_token(token, sizeof(token));
@@ -573,6 +654,10 @@ void proxy_forward(http_req_t *req, http_res_t *res) {
     json_t *j = json_loadb(body.p, body.len, 0, &jerr);
     const char *at = json_string_value(json_object_get(j, "access_token"));
     if (at && req->peer_loopback) proxy_remember_token(at);
+    if (req->peer_loopback && !strcmp(grant, "external_psn") && psn_userid[0]) {
+      remember_psn_identity(psn_userid, psn_onlineid);
+      if (at && have_before) profiles_after_login(psn_userid, at, profiles_before);
+    }
     json_decref(j);
   }
 

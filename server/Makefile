@@ -13,7 +13,7 @@ export LLVM_CONFIG
 ELF  := hitman-server.elf
 HOST := build/hitman-server-host
 
-SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/proxy.c src/backend.c src/db.c src/handlers.c src/patcher.c src/diag.c
+SRCS := src/main.c src/config.c src/log.c src/util.c src/http.c src/proxy.c src/backend.c src/db.c src/handlers.c src/patcher.c src/diag.c src/profiles.c
 DEPS := $(SRCS) src/hs.h src/diag.h build/schema_sql.h
 
 CFLAGS ?= -O2 -g

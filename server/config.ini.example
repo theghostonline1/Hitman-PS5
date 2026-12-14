@@ -34,6 +34,17 @@ title_id = PPSA16387
 # At most 15 characters. Empty: 127.0.0.1:<port>.
 patch_domain =
 
+# PSN bypass: the game's PSN calls are answered locally. The console's own account is used when its
+# NP library answers; these are the fallback when it doesn't.
+# Leave them empty to fall back to the account the game last logged in with (kept in
+# <data_dir>/psn_identity), then to the PS5 user name. The account id decides which Peacock profile
+# the game gets, so set psn_account_id to your own (the "psn:" number in hitman-qjs's server.log)
+# to pin it.
+psn_bypass = true
+psn_online_id =
+psn_account_id =
+psn_country = gb
+
 # debug | info | warn | error
 log_level = info
 

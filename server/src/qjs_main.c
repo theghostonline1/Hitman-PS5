@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -131,6 +132,147 @@ static int set_aside_empty_json(const char *dir, int depth) {
   }
   closedir(d);
   return n;
+}
+
+// ---------------------------------------------------------------- userdata backups
+// A copy of userdata (profiles, the account -> profile links) is made each time the backend starts,
+// under backups/userdata-<UTC time>, and the newest BACKUP_KEEP are kept. A profile that was replaced
+// or went to another account id (server.log 12-13) can then be put back by copying it over.
+#define BACKUP_KEEP 10
+#define BACKUP_MAX_BYTES (64L * 1024 * 1024)  // skip the copy when userdata is unexpectedly large
+
+static long tree_bytes(const char *dir, int depth) {
+  DIR *d = opendir(dir);
+  if (!d) return 0;
+  long total = 0;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    char p[1024];
+    snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+    struct stat st;
+    if (stat(p, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) { if (depth < 6) total += tree_bytes(p, depth + 1); }
+    else if (S_ISREG(st.st_mode)) total += (long)st.st_size;
+  }
+  closedir(d);
+  return total;
+}
+
+static int copy_file(const char *from, const char *to) {
+  FILE *in = fopen(from, "rb");
+  if (!in) return -1;
+  FILE *out = fopen(to, "wb");
+  if (!out) { fclose(in); return -1; }
+  char buf[16384];
+  size_t n;
+  int rc = 0;
+  while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+    if (fwrite(buf, 1, n, out) != n) { rc = -1; break; }
+  if (ferror(in)) rc = -1;
+  fclose(in);
+  if (fclose(out) != 0) rc = -1;
+  return rc;
+}
+
+// Copies the contents of from into the existing directory to.
+static int copy_tree(const char *from, const char *to, int depth) {
+  DIR *d = opendir(from);
+  if (!d) return -1;
+  int rc = 0;
+  struct dirent *e;
+  while ((e = readdir(d)) && !rc) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    char a[1024], b[1024];
+    snprintf(a, sizeof(a), "%s/%s", from, e->d_name);
+    snprintf(b, sizeof(b), "%s/%s", to, e->d_name);
+    struct stat st;
+    if (stat(a, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) { if (depth < 6) rc = mkdir(b, 0755) == 0 ? copy_tree(a, b, depth + 1) : -1; }
+    else if (S_ISREG(st.st_mode)) rc = copy_file(a, b);
+  }
+  closedir(d);
+  return rc;
+}
+
+static void remove_tree(const char *dir, int depth) {
+  DIR *d = opendir(dir);
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+      char p[1024];
+      snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+      struct stat st;
+      if (lstat(p, &st) != 0) continue;
+      if (S_ISDIR(st.st_mode)) { if (depth < 7) remove_tree(p, depth + 1); }
+      else unlink(p);
+    }
+    closedir(d);
+  }
+  rmdir(dir);
+}
+
+static int cmp_names(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+// Removes the oldest userdata-* backups beyond BACKUP_KEEP (the names sort by time).
+static void prune_backups(const char *root) {
+  DIR *d = opendir(root);
+  if (!d) return;
+  char *names[256];
+  int n = 0;
+  struct dirent *e;
+  while ((e = readdir(d)) && n < 256)
+    if (!strncmp(e->d_name, "userdata-", 9)) names[n++] = strdup(e->d_name);
+  closedir(d);
+  qsort(names, (size_t)n, sizeof(names[0]), cmp_names);
+  for (int i = 0; i < n; i++) {
+    if (names[i] && i < n - BACKUP_KEEP) {
+      char p[1024];
+      snprintf(p, sizeof(p), "%s/%s", root, names[i]);
+      remove_tree(p, 0);
+    }
+    free(names[i]);
+  }
+}
+
+static void backup_userdata(void) {
+  const char *src = DATA_DIR "/userdata", *root = DATA_DIR "/backups";
+  char users[600];
+  snprintf(users, sizeof(users), "%s/users", src);
+  DIR *u = opendir(users);
+  if (!u) return;  // no profiles yet
+  bool any = false;
+  for (struct dirent *e; (e = readdir(u));) if (strstr(e->d_name, ".json")) { any = true; break; }
+  closedir(u);
+  if (!any) return;
+  long bytes = tree_bytes(src, 0);
+  if (bytes > BACKUP_MAX_BYTES) {
+    LOGW("userdata is %ld bytes, larger than expected; no backup made this start", bytes);
+    return;
+  }
+  mkdir(root, 0755);
+  char stamp[32], dst[600];
+  time_t t = time(NULL);
+  struct tm tmv;
+  gmtime_r(&t, &tmv);
+  strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+  // A name of our own: a second start within the same second gets a suffix, never an existing copy.
+  snprintf(dst, sizeof(dst), "%s/userdata-%s", root, stamp);
+  for (int i = 1; mkdir(dst, 0755) != 0; i++) {
+    if (i > 20) {
+      LOGW("cannot create a backup folder under %s; no backup made this start", root);
+      return;
+    }
+    snprintf(dst, sizeof(dst), "%s/userdata-%s-%d", root, stamp, i);
+  }
+  if (copy_tree(src, dst, 0) != 0) {
+    LOGW("backing up userdata to %s failed; removing the partial copy", dst);
+    remove_tree(dst, 0);
+    return;
+  }
+  LOGI("userdata backed up to %s (%ld bytes)", dst, bytes);
+  prune_backups(root);
 }
 
 static volatile sig_atomic_t g_sig;
@@ -284,6 +426,7 @@ int main(int argc, char **argv) {
   // wait in the backlog instead of being refused.
   listen(fd, 64);
   if (install_files() != 0) notify("HITMAN QuickJS: could not write Peacock's data files, see server.log");
+  backup_userdata();
   set_aside_empty_json(DATA_DIR "/userdata", 0);
   qjs_set_embedded(EMBEDDED_JS);
   LOGI("hitman-qjs %s booting Peacock (QuickJS) in %s", HQ_VERSION, DATA_DIR);

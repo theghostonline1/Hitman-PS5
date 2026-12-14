@@ -745,6 +745,10 @@ void app_handle(http_req_t *req, http_res_t *res) {
     return;
   }
 
+  // Peacock's profiles on this console: list them, and link a PSN account back to one (profiles.c).
+  if (str_ieq(p, "/admin/profiles")) { profiles_list(req, res); return; }
+  if (str_ieq(p, "/admin/relink")) { profiles_relink(req, res); return; }
+
   if (g_cfg.upstream[0]) {
     proxy_forward(req, res);
     return;
