@@ -3,6 +3,8 @@
 ghidra_proj/
 decomp/
 data/
+# ...but not the console app's own source folder of that name.
+!app/hitman-server/src/data/
 docs/ghidra/servicemap/functions/
 docs/ghidra/pass2/functions/
 docs/ghidra/pass2_xrefs/w_*.c
