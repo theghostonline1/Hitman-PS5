@@ -95,6 +95,13 @@ console.
 - "Resource package has not been loaded" after login? Close HITMAN 3 and start
   it again while both payloads are running. If it keeps showing,
   `/data/hitman-qjs/server.log` says where it looked for your game files.
+- Progress gone after a restart? The game may have logged in to a new, empty profile
+  (the Server tab then shows a warning naming your earlier one). Your old profile is
+  still there: `http://<ps5-ip>:8000/admin/profiles` lists the profiles with their
+  levels, and `POST /admin/relink?account=<PSN account id>&profile=<profile id>`
+  links your account back to the one you want; restart the game afterwards. From
+  another machine this needs `lan_access = full` in `/data/hitman-server/config.ini`.
+  A copy of `userdata` is also kept in `/data/hitman-qjs/backups` at every start.
 - Peacock's web page isn't reachable from other machines by default. To open
   it, put `lan_access = full` in `/data/hitman-qjs/config.ini` and reload it.
 - Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/Hitman-PS5/issues)

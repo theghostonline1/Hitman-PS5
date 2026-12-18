@@ -13,6 +13,8 @@
   const { crc32 } = require("zlib");
 
   const TITLES = ["PPSA16387", "PPSA16388", "PPSA02124"];  // HITMAN 3 EU, USA, USA disc
+  // Installed games: console storage, then the M.2 SSD expansion slot (/mnt/ext1).
+  const APP_ROOTS = ["/user/app", "/mnt/ext1/user/app"];
   const BUILDER_VERSION = 2;
   const XOR_KEY = [0xdc, 0x45, 0xa6, 0x9c, 0xd3, 0x72, 0x4c, 0xab];
   const MASK56 = 0x00ffffffffffffffn;
@@ -322,7 +324,7 @@
     return TITLES.flatMap((t) => {
       const dirs = [`/mnt/sandbox/${t}_000/app0`, `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`,
         `/mnt/sandbox/pfsmnt/${t}-patch0`, `/system_ex/app/${t}`];
-      try { dirs.push(fs.readFileSync(`/user/app/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
+      for (const root of APP_ROOTS) try { dirs.push(fs.readFileSync(`${root}/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
       return dirs;
     });
   }
@@ -567,7 +569,7 @@
   function findChunk0(report) {
     const apps = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0`, `/system_ex/app/${t}`, `/mnt/sandbox/pfsmnt/${t}-app0`,
       `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`]);
-    for (const t of TITLES) try { apps.push(fs.readFileSync(`/user/app/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
+    for (const t of TITLES) for (const root of APP_ROOTS) try { apps.push(fs.readFileSync(`${root}/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
     for (const root of DUMP_ROOTS) {
       let names = [];
       try { names = fs.readdirSync(root); } catch (_) {}

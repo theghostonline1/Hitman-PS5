@@ -154,6 +154,21 @@ void proxy_status(char *out, size_t n);
 bool proxy_session_token(char *out, size_t n);
 void proxy_remember_token(const char *access_token);
 void proxy_load_token(void);  // the session token the last instance kept
+// The PSN identity the game last logged in with through the console's own NP functions, kept in
+// <data>/psn_identity so the patcher's fallback stays on the same account (and Peacock profile).
+// false when none was seen yet.
+bool proxy_last_psn_identity(char account_id[24], char online_id[17]);
+
+// ---------------------------------------------------------------- profiles.c
+// Peacock's player profiles on this console (hitman-qjs's userdata), for noticing a login that got a
+// new, empty profile and for linking a PSN account back to an existing one.
+// The profile ids there now, one per line; false when there is no local Peacock userdata.
+bool profiles_snapshot(char *out, size_t n);
+// After a successful PSN login: warns (log, console notification, the app's warnings) when the
+// profile in the game's token is not in the snapshot taken before the login.
+void profiles_after_login(const char *psn_account, const char *access_token, const char *before);
+void profiles_list(http_req_t *req, http_res_t *res);    // GET  /admin/profiles
+void profiles_relink(http_req_t *req, http_res_t *res);  // POST /admin/relink?account=&profile=
 
 // ---------------------------------------------------------------- db.c
 typedef struct {
@@ -196,3 +211,4 @@ int  app_init(void);
 void patcher_start(void);
 void patcher_status(char *out, size_t n);  // one line for /healthz
 const char *patcher_build(void);          // the patched game build, NULL before the first match
+uint64_t    patcher_fallback_account(void);  // account id the PSN stubs fall back to, 0 before they are in
