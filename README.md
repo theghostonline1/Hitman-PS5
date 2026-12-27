@@ -43,7 +43,7 @@ files, straight from the console. It rebuilds it by itself after a game update.
 
 ## Install
 
-Grab these from the [latest release](https://theghostonline.dev/theghostonline/Hitman-PS5/releases/latest):
+Grab these from the [latest release](https://github.com/theghostonline1/Hitman-PS5/releases/latest):
 `Hitman-PS5-PPSA99493.zip`, `hitman-server-0.5.2.elf` and `hitman-qjs-0.5.2.elf`.
 
 1. **Install the app.** Unzip `Hitman-PS5-PPSA99493.zip` into `/data/homebrew` and mount it
@@ -104,7 +104,7 @@ console.
   A copy of `userdata` is also kept in `/data/hitman-qjs/backups` at every start.
 - Peacock's web page isn't reachable from other machines by default. To open
   it, put `lan_access = full` in `/data/hitman-qjs/config.ini` and reload it.
-- Still stuck? [Open an issue](https://theghostonline.dev/theghostonline/Hitman-PS5/issues)
+- Still stuck? [Open an issue](https://github.com/theghostonline1/Hitman-PS5/issues)
   with your firmware and game version.
 
 ## Other firmware and game versions
@@ -135,7 +135,7 @@ The app in `app/hitman-server` runs on [PS5 React](https://github.com/half144/ps
 
 If it brought your HITMAN back online, you can buy me a coffee.
 
-<a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://theghostonline.dev/assets/img/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
+<a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://raw.githubusercontent.com/theghostonline1/.github/main/assets/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
 
 Can't donate? A star or a bug report with your firmware and game version helps too.
 Every release gets posted on Discord, and it's the quickest place to get help: [#hitman-ps5](https://discord.gg/J7mgmJkA9h).
