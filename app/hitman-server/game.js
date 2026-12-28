@@ -6,6 +6,8 @@ export const GAME = {
   name: 'HITMAN 3 Online',
   word: 'HITMAN',
   repo: 'Hitman-PS5',
+  // Whose work the server is built on: first in Settings, about (AGPL-3.0).
+  credit: 'Built on Peacock by The Peacock Project and its contributors, AGPL-3.0 (github.com/thepeacockproject/Peacock). Not affiliated with or endorsed by them.',
   report: 'hitman',
   version: '0.5.2',
   app: '0.5.3',  // the app's own version, when only the app changed since the server's

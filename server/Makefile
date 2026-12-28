@@ -1,10 +1,15 @@
 # hitman-server: HITMAN 3 (PS5) local online service.
 #
 #   make                 PS5 payload, hitman-server.elf (ps5-payload-sdk v0.43+ with the jansson/sqlite3 ports)
+#   make hitman-qjs.elf  PS5 payload with Peacock in it (build peacock/ first, see peacock/PS5-CHANGES.md)
 #   make host            the same server for macOS/Linux, build/hitman-server-host
+#   make test            both on this computer: protocol, proxy, stubs, and Peacock end to end
+#
+# A payload only starts on firmwares its SDK knows (scripts/check-firmware.py). 14.xx needs ps5-payload-sdk newer than
+# v0.50: its master at dfcd88c5 or the first release after it, with the ports linked in.
 
 # The payload links the SDK's ported jansson and sqlite3, so use the first SDK that has them.
-SDK_CANDIDATES := $(PS5_PAYLOAD_SDK) $(HOME)/ps5sdk/opt/ps5-payload-sdk
+SDK_CANDIDATES := $(PS5_PAYLOAD_SDK) $(HOME)/ps5sdk-projects/ps5-payload-sdk /opt/ps5-payload-sdk
 PS5_SDK ?= $(patsubst %/target/user/homebrew/include/jansson.h,%,$(firstword \
              $(foreach s,$(SDK_CANDIDATES),$(wildcard $(s)/target/user/homebrew/include/jansson.h))))
 LLVM_CONFIG     ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/llvm-config /usr/local/opt/llvm/bin/llvm-config) llvm-config)
@@ -43,6 +48,14 @@ host: $(HOST)
 $(HOST): $(DEPS)
 	$(CC) $(CFLAGS) $(HOST_CFLAGS) -o $@ $(SRCS) $(HOST_LDFLAGS) -ljansson -lsqlite3 -lpthread
 
+# The add-on entitlement stub (x86stub.h) runs on the host: x86-64 natively, Rosetta on arm64.
+stubtest: build/stub_test
+	./build/stub_test
+
+build/stub_test: test/stub_test.c src/x86stub.h
+	@mkdir -p build
+	$(CC) -arch x86_64 -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Werror -Isrc -o $@ test/stub_test.c
+
 # The watchdog finds hitman-qjs under whatever name it was uploaded with.
 findtest: build/find_qjs_test
 	./build/find_qjs_test
@@ -52,13 +65,13 @@ build/find_qjs_test: test/find_qjs_test.c src/backend.c src/hs.h
 	$(CC) -O1 -g -Wall -Wextra -Werror -Isrc $(HOST_CFLAGS) -DHS_PM_PAYLOADS='"build/pmtest"' -o $@ test/find_qjs_test.c -lpthread
 
 # ---- hitman-qjs: Peacock on the console (QuickJS). One ELF with the Node-compat shim (js/), the
-# Peacock bundle (../upstream/Peacock/chunk0.js) and Mozilla's CA bundle built in.
+# Peacock bundle (peacock/chunk0.js) and Mozilla's CA bundle built in.
 QJS_ELF  := hitman-qjs.elf
 QJS_HOST := build/qjs-hitman-host
 QJSDIR   := $(CURDIR)/third_party/quickjs
 QJS_LIB  := $(QJSDIR)/quickjs.c $(QJSDIR)/libregexp.c $(QJSDIR)/libunicode.c $(QJSDIR)/dtoa.c
 QJS_JS   := js/v8sort.js js/node-shim.js js/node-helpers.js js/vendor/buffer.js js/node-modules.js js/ps5pkg.js
-PEACOCK_BUNDLE ?= ../upstream/Peacock/chunk0.js
+PEACOCK_BUNDLE ?= peacock/chunk0.js
 QJS_CFLAGS := -O2 -g -std=gnu11 -I$(QJSDIR) -I$(CURDIR)/src -I$(CURDIR)/build $(PREFIX_MAP)
 
 build/qjs_embed.c: tools/embed_js.py $(QJS_JS) $(PEACOCK_BUNDLE)
@@ -74,7 +87,7 @@ build/qjs_cacert.c: third_party/cacert/cacert.pem
 	  o.write('const unsigned int QJS_CA_BUNDLE_LEN = %d;\\nconst char QJS_CA_BUNDLE[] = {' % len(d)); \
 	  o.write(','.join(str(b) for b in d) + ',0};\\n')" $< $@
 
-PEACOCK_DIR ?= ../upstream/Peacock
+PEACOCK_DIR ?= peacock
 build/qjs_files.c: tools/embed_files.py $(PEACOCK_BUNDLE)
 	@mkdir -p build
 	python3 -I tools/embed_files.py build/qjs_files.S $@ \
@@ -99,9 +112,15 @@ $(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h $(
 	@mkdir -p build
 	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL -DHS_HAVE_ZSTD $$(curl-config --cflags) $$(pkg-config --cflags libzstd) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs) $$(pkg-config --libs libzstd)
 
+test: $(HOST) $(QJS_HOST) stubtest findtest
+	python3 -I test/flow_test.py $(HOST)
+	python3 -I test/proxy_test.py $(HOST)
+	python3 -I ../tests/ps5_peacock_e2e.py
+	python3 -I ../tests/ps5_peacock_e2e.py --qjs
+
 .PHONY: qjs-host
 
 clean:
 	rm -rf build $(ELF)
 
-.PHONY: all host clean
+.PHONY: all host test stubtest findtest clean

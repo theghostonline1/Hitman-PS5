@@ -7,6 +7,11 @@ with no IOI servers involved and no PC needed. Two payloads do everything on
 the console: one patches the game, the other runs the server. The online hub,
 menus, missions, scoring and progression all work.
 
+**Built on Peacock by The Peacock Project and its contributors, AGPL-3.0.** The game modes, contracts,
+challenges and progression are their work: [github.com/thepeacockproject/Peacock](https://github.com/thepeacockproject/Peacock).
+On a PC, use Peacock itself. This is a modified version for the PS5, and it's not affiliated with or
+endorsed by The Peacock Project, so please bring problems with it here and not to them.
+
 ## What works
 
 Tested on a PS5 on firmware 13.60:
@@ -119,13 +124,15 @@ firmware, game version, what happened and `/data/hitman-qjs/server.log`.
 ## Building
 
 ```sh
-cd upstream/Peacock && yarn install && yarn build  # the Peacock bundle (from the source zip)
-make -C server                                     # hitman-server.elf
-make -C server hitman-qjs.elf                      # hitman-qjs.elf
-scripts/package-console.sh <version>               # both payloads and the source zip, in dist/
+cd server/peacock                                  # Peacock with the PS5 changes (Node 24+)
+node .yarn/releases/yarn-*.cjs install && node .yarn/releases/yarn-*.cjs build && cd ../..
+make -C server hitman-server.elf hitman-qjs.elf    # both payloads
+make -C server test                                # the tests, on your computer
+scripts/package-console.sh <version>               # a release: both payloads and the source zip, in dist/
 ```
 
-Both need ps5-payload-sdk v0.43+ with jansson, sqlite3 and curl.
+Both need [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) with jansson, sqlite3, curl and zstd. For
+firmware 14.xx it has to be newer than v0.50; `scripts/check-firmware.py` says which firmwares a payload starts on.
 
 The app in `app/hitman-server` runs on [PS5 React](https://github.com/half144/ps5-react).
 `scripts/get-ps5-react.sh` fetches it and applies `app/ps5-react.patch`, then
@@ -142,15 +149,18 @@ Every release gets posted on Discord, and it's the quickest place to get help: [
 
 ## Credits
 
-The server is a modified build of [The Peacock Project](https://github.com/thepeacockproject/Peacock).
-That's where the game modes, contracts, challenges and progression come from.
+The server is a modified version of [Peacock](https://github.com/thepeacockproject/Peacock) by The Peacock
+Project and [everyone who works on it](https://github.com/thepeacockproject/Peacock/graphs/contributors).
+The game modes, contracts, challenges and progression come from there, and without it there would be nothing
+to play online here. If you like this, their project deserves the thanks first.
 This project isn't affiliated with Peacock.
 
-Everything that gets it working on PS5 was built here: both payloads (patching
+What gets it working on PS5 was built here: both payloads (patching
 the game, the PSN checks, the proxy), the layer that lets Peacock run on the
 console, the PS5 changes to Peacock, the PS5 resource package builder, the
 in-game updater, and the reverse engineering of the PS5 version of the game.
-Every change made to Peacock is listed in `PS5-CHANGES.md` in the source zip.
+Every change made to Peacock is listed, file by file, in
+[server/peacock/PS5-CHANGES.md](server/peacock/PS5-CHANGES.md).
 
 Thanks to Scriv for getting the USA version (`PPSA16388`) running and sharing
 how.
@@ -161,9 +171,10 @@ how.
 
 ## License
 
-AGPL-3.0, see [LICENSE](LICENSE). The full source code of both payloads, with
-every change made to Peacock, is `hitman-ps5-src-<version>.zip` on every
-release page.
+AGPL-3.0, see [LICENSE](LICENSE). This repository is the full source code of both payloads and the app, with
+the modified Peacock in `server/peacock` (its own [licence](server/peacock/LICENSE), copyright notices and
+[third-party notices](server/peacock/THIRDPARTYNOTICES.txt) included). Each release also has it as
+`hitman-ps5-src-<version>.zip`.
 
 ## Disclaimer
 
