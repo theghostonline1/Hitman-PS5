@@ -412,6 +412,7 @@ profileRouter.post(
             steam: {} as Record<string, string>,
             epic: {} as Record<string, string>,
             dev: {} as Record<string, string>,
+            ps4: {} as Record<string, string>,
         }
 
         for (const profile of profiles) {
@@ -421,6 +422,11 @@ profileRouter.post(
             }
 
             if (profile.Gamertag) {
+                if (profile.PSNAccountId || profile.LinkedAccounts.ps4) {
+                    result.ps4[profile.Id] = profile.Gamertag
+                    continue
+                }
+
                 if (profile.EpicId) {
                     result.epic[profile.Id] = profile.Gamertag
                     continue

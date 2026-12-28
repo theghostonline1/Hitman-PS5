@@ -35,6 +35,7 @@ import {
 import { createLocationsData, getAllGameDestinations } from "./destinations"
 import { makeCampaigns } from "./campaigns"
 import { getFlag } from "../flags"
+import { SERVER_NAME, SERVER_URL } from "../ps5/branding"
 
 type CareerEntry = {
     Children: CareerEntryChild[]
@@ -233,13 +234,13 @@ export function getHubData(gameVersion: GameVersion, userId: string) {
 
     return {
         ServerTile: {
-            title: "The Peacock Project",
+            title: SERVER_NAME,
             image: "images/contracts/novikov_and_magolis/tile.jpg",
             icon: "story",
-            url: "",
+            url: SERVER_URL,
             select: {
-                header: "Playing on a Peacock instance",
-                title: "The Peacock Project",
+                header: `Playing on ${SERVER_NAME}, built on Peacock`,
+                title: SERVER_NAME,
                 icon: "story",
             },
         },

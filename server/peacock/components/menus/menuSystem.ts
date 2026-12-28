@@ -25,7 +25,9 @@ import { readFile } from "fs/promises"
 import { GameVersion, RequestWithJwt } from "../types/types"
 import { log, LogLevel } from "../loggingInterop"
 import { imageFetchingMiddleware } from "./imageHandler"
+import { ps5DashboardWithUpdater } from "../ps5/ps5Updater"
 import { SyncBailHook, SyncHook } from "../hooksImpl"
+import { ps5DynamicResourcesPath } from "../ps5/ps5Platform"
 
 /**
  * Router triggered before {@link menuSystemRouter}.
@@ -454,7 +456,9 @@ export class MenuSystemDatabase {
                     }
                 case "/pages/hub/dashboard/dashboard.json":
                     if (gameVersion === "h3") {
-                        return getConfig("EiderDashboard", false)
+                        return ps5DashboardWithUpdater(
+                            getConfig("EiderDashboard", false),
+                        )
                     } else if (gameVersion === "h2") {
                         return getConfig("H2DashboardTemplate", false)
                     }
@@ -754,17 +758,38 @@ export class MenuSystemDatabase {
 export const menuSystemDatabase = new MenuSystemDatabase()
 
 menuSystemRouter.get(
-    "/dynamic_resources_pc_release_rpkg",
+    // The PS5 client formats dynamic_resources_{0}_{1}_rpkg with ps5/release (sub_c7bb7c); the
+    // H3 package mounted on the console (online state 24, 2026-10-15).
+    [
+        "/dynamic_resources_pc_release_rpkg",
+        "/dynamic_resources_ps5_release_rpkg",
+    ],
     // @ts-expect-error No type issue is actually here.
     async (req: RequestWithJwt, res) => {
-        const dynamicResourceName = `dynamic_resources_${
+        let dynamicResourceName = `dynamic_resources_${
             req.gameVersion === "scpc" ? "h1" : req.gameVersion
         }.rpkg`
-        const dynamicResourcePath = join(
+        let dynamicResourcePath = join(
             PEACOCK_DEV ? process.cwd() : __dirname,
             "resources",
             dynamicResourceName,
         )
+
+        // The PS5 client also needs its dynamic repository in this package (ps5Platform.ts).
+        if (req.path.endsWith("_ps5_release_rpkg")) {
+            const ps5Package = ps5DynamicResourcesPath()
+
+            if (ps5Package) {
+                dynamicResourcePath = ps5Package
+                dynamicResourceName = ps5Package
+            } else {
+                log(
+                    LogLevel.ERROR,
+                    "No PS5 dynamic resources package: the console will go offline after mounting this one. Build it with hitman-ps5-net tools/ps5_dynamic_resources.py.",
+                    "dynRes",
+                )
+            }
+        }
 
         log(
             LogLevel.DEBUG,

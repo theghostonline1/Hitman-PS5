@@ -20,7 +20,7 @@
                 {
                     "view": "menu3.basic.MenuTileSmall",
                     "data": {
-                        "header": "Peacock Escalations",
+                        "header": "Hitman PS5 Escalations",
                         "title": "No escalations",
                         "image": "$res images/livetile/tile_contractescalation_nocontent.jpg",
                         "icon": "failed",

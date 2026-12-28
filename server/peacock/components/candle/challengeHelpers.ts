@@ -28,6 +28,7 @@ import {
 } from "../types/types"
 import { SavedChallengeGroup } from "../types/challenges"
 import { controller } from "../controller"
+import { challengeIsInPs5Game } from "../ps5/ps5Platform"
 import { gameDifficulty, isSniperLocation } from "../utils"
 import assert from "assert"
 
@@ -314,6 +315,15 @@ export function filterChallenge(
     options: ChallengeFilterOptions,
     challenge: RegistryChallenge,
 ): boolean {
+    // PS5: leave out challenges for content the player's game doesn't have (the PS5 client is H3)
+    if (
+        !challengeIsInPs5Game(challenge.Drops, (id) =>
+            controller.inventoryService.getUnlockableById(id, "h3"),
+        )
+    ) {
+        return false
+    }
+
     switch (options.type) {
         case ChallengeFilterType.None:
             return true

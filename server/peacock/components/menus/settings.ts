@@ -3,6 +3,7 @@ import { menuSystemDatabase } from "./menuSystem"
 import { Flag, FlagSection, GameVersion } from "../types/types"
 import { defaultFlags, getAllFlags, saveFlags, setFlag } from "../flags"
 import { CommandFunction, commandService } from "../commandService"
+import { brand } from "../ps5/branding"
 // @ts-expect-error This is fine.
 import PeacockMenuIndex from "../../static/peacock-menu/index.json"
 // @ts-expect-error This is fine.
@@ -124,8 +125,8 @@ function commandGetAllFlags(): GetAllFlagsResponse[] {
 
         flagsArray.push({
             key: `${sectionKey}`,
-            title: defaultSection.title,
-            description: defaultSection.desc,
+            title: brand(defaultSection.title),
+            description: brand(defaultSection.desc),
             valueType: "category",
             value: commandGetAllFlagsForSection(
                 sectionKey,
@@ -170,14 +171,14 @@ function commandGetAllFlagsForSection(
 
         if (flag.requiresPeacockRestart) {
             noteLines.push(
-                "Peacock has to be restarted before changes take effect!",
+                "The server has to be restarted before changes take effect!",
             )
         }
 
         const flagResult = {
             key: `${sectionKey}.${flagKey}`,
             title: flag.title,
-            description: `${flag.desc}\n\nDefault value: ${flag.default}${noteLines.length > 0 ? "\n\nNotes:\n- " + noteLines.join("\n- ") : ""}`,
+            description: `${brand(flag.desc)}\n\nDefault value: ${flag.default}${noteLines.length > 0 ? "\n\nNotes:\n- " + noteLines.join("\n- ") : ""}`,
             // defaultValue: flag.default,
             possibleValues: flag.possibleValues,
             ...flagsType,

@@ -895,7 +895,7 @@
                                         "nrows": 1.5,
                                         "ncols": 2,
                                         "data": {
-                                            "header": "The Peacock Project",
+                                            "header": "Hitman PS5",
                                             "title": "Elusive Targets",
                                             "icon": "elusive",
                                             "image": "$res images/challenges/categories/elusive/tile.jpg"
@@ -941,7 +941,7 @@
                                                             "selectable": false,
                                                             "pressable": false,
                                                             "data": {
-                                                                "header": "The Peacock Project",
+                                                                "header": "Hitman PS5",
                                                                 "title": "Elusive Targets",
                                                                 "typeicon": "elusive"
                                                             }

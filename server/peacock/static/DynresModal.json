@@ -3,14 +3,14 @@
         "in": "$.",
         "datavalues": {
             "_comment": "this is shown if the user does not have the dynamic resources package",
-            "Url": "https://thepeacockproject.org/wiki/troubleshooting/missing-strings"
+            "Url": "https://github.com/theghostonline1/Hitman-PS5"
         },
         "do": {
             "show-modal": {
                 "config": {
                     "view": "menu3.modal.ModalDialogGeneric",
                     "buttons": [
-                        "Open the Peacock wiki",
+                        "Open the Hitman PS5 page",
                         {
                             "label": "$loc UI_DIALOG_CANCEL",
                             "type": "cancel"
@@ -21,7 +21,7 @@
                         "frameheightmax": 600,
                         "information": [
                             {
-                                "description": "Peacock's dynamic resource package has not been loaded. This will affect localisation across all of Peacock's changes.<br><br>Visit the wiki page to see how to fix this."
+                                "description": "The Hitman PS5 resource package hasn't been loaded, so some menu text will be missing.<br><br>Close HITMAN 3 and start it again. If you still see this, press Report in the HITMAN 3 Online app, or open an issue on github.com/theghostonline1/Hitman-PS5 with /data/hitman-qjs/server.log from your PS5."
                             }
                         ]
                     }

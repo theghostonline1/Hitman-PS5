@@ -2,19 +2,14 @@
     "$datacontext": {
         "in": "$.",
         "datavalues": {
-            "_comment": "changing the Tag will show the modal again for all players one time only on startup - only do that if we have new content to show",
-            "Tag": "PeacockV6Release2023",
-            "Url": "https://thepeacockproject.org/wiki/roadmaps#v6-release",
+            "_comment": "Disabled in Hitman PS5: the only content was the upstream project's release graphic.",
+            "Tag": "Roadmap",
+            "Url": "https://github.com/theghostonline1/Hitman-PS5",
             "ForceOpenModal": "$.ForceOpenModal"
         },
         "do": {
             "$if": {
-                "$condition": {
-                    "$or": [
-                        "$not $eq ($gamepersistentdata marketingmodal_roadmap,$.Tag)",
-                        "$.ForceOpenModal"
-                    ]
-                },
+                "$condition": false,
                 "$then": {
                     "show-modal": {
                         "config": {

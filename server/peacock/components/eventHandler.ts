@@ -633,6 +633,44 @@ function contractFailed(
     })
 }
 
+/**
+ * Event ids each live session has already processed. Kept beside the session object (not in it)
+ * so saved sessions stay as they were, and dropped with the session.
+ */
+const processedEventIds = new WeakMap<ContractSession, Set<string>>()
+
+/**
+ * Whether this event was already processed for the session. A client resends a whole
+ * SaveAndSynchronizeEvents batch when it does not get the response (timeouts, a dropped
+ * connection); without this its kills, objectives and XP would count again.
+ *
+ * @param session The event's session.
+ * @param event The event.
+ * @returns True if the event id was seen before; the id is recorded otherwise.
+ */
+export function isReplayedEvent(
+    session: ContractSession,
+    event: ClientToServerEvent,
+): boolean {
+    if (!event.Id) {
+        return false
+    }
+
+    let seen = processedEventIds.get(session)
+
+    if (!seen) {
+        seen = new Set()
+        processedEventIds.set(session, seen)
+    }
+
+    if (seen.has(event.Id)) {
+        return true
+    }
+
+    seen.add(event.Id)
+    return false
+}
+
 function saveEvents(
     userId: string,
     events: ClientToServerEvent[],
@@ -673,6 +711,16 @@ function saveEvents(
             logDebug(event)
 
             continue // session does not exist or contractid/userid doesn't match
+        }
+
+        if (isReplayedEvent(session, event)) {
+            // A batch sent again after a lost response: acknowledge, do not score it twice.
+            log(
+                LogLevel.DEBUG,
+                `Event ${event.Name} (${event.Id}) already processed for session ${event.ContractSessionId}, skipped.`,
+            )
+            response.push(process.hrtime.bigint().toString())
+            continue
         }
 
         session.duration = event.Timestamp

@@ -1302,6 +1302,8 @@ export async function getMissionEndData(
 
     if (
         getFlag("leaderboards") === true &&
+        // PS5 runs are not submitted to the PC community leaderboards
+        jwt.platform !== "psn" &&
         sessionDetails.compat &&
         contractData.Metadata.Type !== "vsrace" &&
         contractData.Metadata.Type !== "evergreen" &&

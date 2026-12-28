@@ -45,6 +45,11 @@ import {
     SteamScpcStrategy,
 } from "./entitlementStrategies"
 import { getFlag } from "./flags"
+import {
+    parsePsnLogin,
+    Ps5H3EntitlementStrategy,
+    PSN_NAMESPACE_H3,
+} from "./ps5/ps5Platform"
 
 export const JWT_SECRET = PEACOCK_DEV
     ? "secret"
@@ -55,7 +60,12 @@ export type OAuthTokenBody = {
         | "external_steam"
         | "external_epic"
         | "external_apple"
+        | "external_psn"
         | "refresh_token"
+    /** PS5: PSN account id, online id and the title's product id. */
+    psn_userid?: string
+    psn_onlineid?: string
+    product_id?: string
     steam_userid?: string
     steam_clienttoken?: string
     steam_identity?: string
@@ -108,9 +118,9 @@ export async function handleOAuthToken(
         noTimestamp: true,
     }
 
-    let external_platform: "steam" | "epic" | "apple",
+    let external_platform: "steam" | "epic" | "apple" | "psn",
         external_userid: string,
-        external_users_folder: "steamids" | "epicids" | "appleids",
+        external_users_folder: "steamids" | "epicids" | "appleids" | "psnids",
         external_appid: string
 
     switch (req.body.grant_type) {
@@ -152,6 +162,20 @@ export async function handleOAuthToken(
             external_users_folder = "appleids"
             external_appid = "apple"
             break
+        case "external_psn": {
+            // PS5 (ps5/ps5Platform.ts). The authcode is the console's own and is never sent on.
+            const psn = parsePsnLogin(req.body)
+
+            if (!psn) {
+                return error400
+            }
+
+            external_platform = "psn"
+            external_userid = psn.accountId
+            external_users_folder = "psnids"
+            external_appid = PSN_NAMESPACE_H3
+            break
+        }
         case "refresh_token":
             // send back the token from the request (re-signed so the timestamps update)
             extractToken(req) // init req.jwt
@@ -196,7 +220,8 @@ export async function handleOAuthToken(
     const isHitman3 =
         external_appid === "fghi4567xQOCheZIin0pazB47qGUvZw4" ||
         external_appid === STEAM_NAMESPACE_2021 ||
-        external_platform === "apple"
+        external_platform === "apple" ||
+        external_platform === "psn"
 
     let gameVersion: GameVersion = "h1"
 
@@ -257,6 +282,17 @@ export async function handleOAuthToken(
     try {
         await loadUserData(req.body.pId, gameVersion)
     } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+            // The profile exists but cannot be read. Creating a default one here would
+            // overwrite the player's progress on the next save, so refuse the login and leave
+            // the file for repair.
+            log(
+                LogLevel.ERROR,
+                `Profile ${req.body.pId} exists but cannot be loaded (${(e as Error)?.message ?? e}); login refused so it is not overwritten.`,
+            )
+            throw e
+        }
+
         log(LogLevel.DEBUG, "Unable to load profile information.")
         log(LogLevel.DEBUG, e)
     }
@@ -291,7 +327,10 @@ export async function handleOAuthToken(
             true,
         ) as UserProfile
         userData.Id = req.body.pId
-        userData.LinkedAccounts[external_platform] = external_userid
+        // The game knows PSN accounts as "ps4" (ResolveProfiles / ResolveGamerTags parsing).
+        userData.LinkedAccounts[
+            external_platform === "psn" ? "ps4" : external_platform
+        ] = external_userid
 
         if (external_platform === "steam") {
             userData.SteamId = req.body.steam_userid!
@@ -299,6 +338,10 @@ export async function handleOAuthToken(
             userData.EpicId = req.body.epic_userid!
         } else if (external_platform === "apple") {
             userData.AppleId = req.body.apple_userid!
+        } else if (external_platform === "psn") {
+            userData.PSNAccountId = external_userid
+            userData.PSNOnlineId = req.body.psn_onlineid || null
+            userData.Gamertag = req.body.psn_onlineid || userData.Gamertag
         }
 
         if (Object.hasOwn(userData.Extensions, "inventory")) {
@@ -310,6 +353,11 @@ export async function handleOAuthToken(
     async function getEntitlements(): Promise<string[]> {
         if (isScpc) {
             return new SteamScpcStrategy().get()
+        }
+
+        // PS5: nothing is checked with IOI or PSN; the access token is the console's own.
+        if (external_platform === "psn") {
+            return new Ps5H3EntitlementStrategy().get()
         }
 
         // Authenticate user with official if we're not on H3 Steam (otherwise the token will be invalidated)

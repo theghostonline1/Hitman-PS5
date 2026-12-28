@@ -76,11 +76,32 @@ import picocolors from "picocolors"
 import { multiplayerRouter } from "./multiplayer/multiplayerService"
 import { multiplayerMenuDataRouter } from "./multiplayer/multiplayerMenuData"
 import { liveSplitManager } from "./livesplit/liveSplitManager"
-import { cheapLoadUserData, setupFileStructure } from "./databaseHandler"
+import {
+    asyncGuard,
+    cheapLoadUserData,
+    setupFileStructure,
+} from "./databaseHandler"
 import { getFlag, saveFlags } from "./flags"
 import { initializePeacockMenu } from "./menus/settings"
+import {
+    initializePs5Updater,
+    ps5UpdaterTrackConsole,
+} from "./ps5/ps5Updater"
 import { ConfigRouteParams } from "./types/gameSchemas"
 import { getSocketActivationFileDescriptors } from "./socketActivation"
+import {
+    applyPs5ServerConfig,
+    PS5_CONFIG_NAME,
+    PS5_INIT_SERVER_VERSION,
+    PSN_NAMESPACE_H3,
+    PSN_PLATFORM,
+} from "./ps5/ps5Platform"
+import {
+    ps5LegacyEntitlements,
+    ps5RootConfigRewrite,
+    ps5UnhandledUserChannelLogger,
+    ps5UserChannelRouter,
+} from "./ps5/ps5Router"
 
 const host = process.env.HOST || "0.0.0.0"
 const port = process.env.PORT || 80
@@ -153,6 +174,12 @@ if (getFlag("developmentLogRequests")) {
 }
 
 app.use("/_wf", webFeaturesRouter)
+
+// The PS5 client asks for its config on "/" (ps5/ps5Router.ts).
+app.use(ps5RootConfigRewrite)
+// The 01.017 client still names the H1/H2 locations by their legacy entitlements (ps5/ps5Router.ts).
+app.use(ps5LegacyEntitlements)
+app.use(ps5UpdaterTrackConsole)
 
 app.get("/", (_: Request, res) => {
     if (PEACOCK_DEV) {
@@ -254,6 +281,9 @@ app.get(
             case "macossteam-prod":
                 config.Versions[0].Name = "macossteam-prod"
                 break
+            case PS5_CONFIG_NAME:
+                applyPs5ServerConfig(config)
+                break
         }
 
         config.Versions[0].ISSUER_ID = req.query.issuer || "*"
@@ -280,6 +310,13 @@ app.post(
     bodyParser.json({ limit: "10Mb" }),
     // @ts-expect-error jwt props.
     (req: RequestWithJwt<never, S2CEventWithTimestamp[]>, res) => {
+        if (!Array.isArray(req.body)) {
+            // telemetry in another shape would otherwise throw on the loop below
+            log(LogLevel.DEBUG, "Metrics body is not an event array, ignored.")
+            res.send()
+            return
+        }
+
         for (const event of req.body) {
             controller.hooks.newMetricsEvent.call(event, req)
         }
@@ -365,6 +402,7 @@ app.use(
                     break
                 case "fghi4567xQOCheZIin0pazB47qGUvZw4":
                 case STEAM_NAMESPACE_2021:
+                case PSN_NAMESPACE_H3:
                     req.serverVersion = "8-25"
                     break
                 default:
@@ -424,7 +462,10 @@ app.get(
             token: `${req.jwt.exp}-${req.jwt.nbf}-${req.jwt.platform}-${req.jwt.userid}`,
             blobconfig: generateBlobConfig(req),
             profileid: req.jwt.unique_name,
-            serverversion: `${ServerVer._Major}.${ServerVer._Minor}.${ServerVer._Build}.${ServerVer._Revision}`,
+            serverversion:
+                req.jwt.platform === PSN_PLATFORM
+                    ? PS5_INIT_SERVER_VERSION
+                    : `${ServerVer._Major}.${ServerVer._Minor}.${ServerVer._Build}.${ServerVer._Revision}`,
             servertimeutc: new Date().toISOString(),
             ias: 2,
         })
@@ -471,7 +512,12 @@ primaryRouter.get(
         res.json({})
     },
 )
+primaryRouter.use("/authentication/api/userchannel/", ps5UserChannelRouter)
 primaryRouter.use("/authentication/api/userchannel/", profileRouter)
+primaryRouter.use(
+    "/authentication/api/userchannel/",
+    ps5UnhandledUserChannelLogger,
+)
 primaryRouter.use("/profiles/page", multiplayerMenuDataRouter)
 primaryRouter.use("/profiles/page/", menuDataRouter)
 primaryRouter.use("/resources-:serverVersion/", menuSystemPreRouter)
@@ -603,6 +649,25 @@ export async function startServer(options: {
 
         log(LogLevel.INFO, "Server started.")
 
+        // Profiles are written on a 3 s timer, so stopping the server right after a mission
+        // used to lose it. Write everything loaded before exiting on a normal stop.
+        let stopping = false
+
+        for (const signal of ["SIGINT", "SIGTERM"] as const) {
+            process.on(signal, () => {
+                if (stopping) return
+                stopping = true
+                log(LogLevel.INFO, `${signal}: saving profiles before exit.`)
+                httpServer.close()
+                asyncGuard
+                    .forceFlush()
+                    .catch((e) =>
+                        log(LogLevel.ERROR, `Saving profiles failed: ${e}`),
+                    )
+                    .finally(() => process.exit(0))
+            })
+        }
+
         if (getFlag("discordRp") === true) {
             initRp()
         }
@@ -611,6 +676,7 @@ export async function startServer(options: {
         await liveSplitManager.init()
 
         initializePeacockMenu()
+        initializePs5Updater()
 
         return
     } catch (e) {

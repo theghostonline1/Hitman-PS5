@@ -428,6 +428,7 @@ export async function setupFileStructure(joinFunc = join) {
         joinFunc("userdata", "epicids"),
         joinFunc("userdata", "steamids"),
         joinFunc("userdata", "appleids"),
+        joinFunc("userdata", "psnids"),
         joinFunc("userdata", "users"),
         joinFunc("userdata", "h1", "steamids"),
         joinFunc("userdata", "h1", "epicids"),

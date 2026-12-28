@@ -24,10 +24,13 @@
         "typeoverride": "online",
         "information": [
             {
-                "description": "By using Peacock, you agree to our Privacy Policy. Please read and review the policy if you have not done so already. A copy can be found at https://thepeacockproject.org/wiki/legal/privacy-policy."
+                "description": "By using Hitman PS5, you agree that the server you connect to stores your game profile, progression and the account details the game sends (online ID and account ID) on the computer it runs on. Details: https://github.com/theghostonline1/Hitman-PS5"
             },
             {
-                "description": "In addition, only connect to Peacock servers you trust. Sensitive game and game store platform (e.g. Steam/Epic Games) data will be sent to and processed by the server, and The Peacock Project has no control over how they may use it."
+                "description": "Only connect to servers you trust: your game data is sent to and processed by that server, and nobody else is responsible for how it is used."
+            },
+            {
+                "description": "Built on Peacock by The Peacock Project and its contributors, AGPL-3.0 (https://github.com/thepeacockproject/Peacock), changed to run on the PS5. Hitman PS5 is not affiliated with or endorsed by them. The complete source of this server: https://github.com/theghostonline1/Hitman-PS5"
             }
         ]
     }

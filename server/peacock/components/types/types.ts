@@ -78,9 +78,9 @@ export interface JwtData {
      */
     userid: string
     /**
-     * Either "steam" or "epic" on PC.
+     * Either "steam" or "epic" on PC, "psn" on PS5.
      */
-    platform: "steam" | "epic"
+    platform: "steam" | "epic" | "psn"
     /**
      * Client/account locale.
      */
@@ -362,6 +362,8 @@ export interface ClientToServerEvent<EventValue = unknown> {
     ContractId: string
     Name: string
     Timestamp: number
+    /** Client-generated event id; the same id means the same event sent again. */
+    Id?: string
 }
 
 /**
@@ -485,6 +487,8 @@ export type UserProfile = {
         stadia?: string
         apple?: string
         nintendo?: string
+        /** PSN account id of a PS5 profile (the game's key for PlayStation accounts). */
+        ps4?: string
     }
     Extensions: {
         /**

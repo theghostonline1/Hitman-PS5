@@ -490,7 +490,8 @@ export function castUserProfile(
 
     // Fix Extensions.gamepersistentdata.HitsFilterType.
     // None of the old profiles should have "MyPlaylist".
-    if (j.Extensions.gamepersistentdata.HitsFilterType["MyPlaylist"]) {
+    // The game writes gamepersistentdata whole (UpdateExtensions), so it may lack this key.
+    if (j.Extensions.gamepersistentdata?.HitsFilterType?.["MyPlaylist"]) {
         j.Extensions.gamepersistentdata.HitsFilterType = {
             MyHistory: "all",
             MyContracts: "all",

@@ -611,9 +611,8 @@ export const missionsInLocation = {
                 "09a40d33-4820-454b-89af-a10e0b8d3e08",
                 "74278853-5990-4058-8972-1f10ad12b6d8",
                 "b1fb40d7-c013-4c9f-bb8a-8782e980b11a",
-                "55cd7c79-f6dd-4d58-86e1-d52863488077",
             ],
-            LOCATION_OPULENT_STINGRAY: ["6b42daeb-9878-4b44-a0b9-e09377208ad5"],
+            LOCATION_OPULENT_STINGRAY: [],
             LOCATION_ANCESTRAL_BULLDOG: [
                 "bfb56fe6-06db-440a-aafe-42eeeb223fa1",
                 "80cf04de-8e0b-4f38-b094-600753e2ac24",

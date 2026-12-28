@@ -116,6 +116,25 @@ export const defaultFlags: Flags = {
                 desc: "Allow Peacock to check for updates on startup.",
                 default: true,
             },
+            ps5Entitlements: {
+                category: "Services",
+                title: "ps5Entitlements",
+                desc: "PS5 profiles: ALL grants every H3 entitlement Peacock knows, BASE only the standard edition. PSN ownership is not checked by the server.",
+                possibleValues: ["ALL", "BASE"],
+                default: "ALL",
+            },
+            ps5Package: {
+                category: "Services",
+                title: "ps5Package",
+                desc: "PS5: the dynamic resources package built from the console's own game files (on the console by hitman-qjs, or by hitman-ps5-net tools/ps5_dynamic_resources.py), relative to the working directory.",
+                default: "ps5/dynamic_resources_ps5.rpkg",
+            },
+            ps5UpdateFeed: {
+                category: "Services",
+                title: "ps5UpdateFeed",
+                desc: "PS5: where the Hitman PS5 tile looks for new releases (a Forgejo or GitHub latest-release API URL).",
+                default: "https://api.github.com/repos/theghostonline1/Hitman-PS5/releases/latest",
+            },
             loadoutSaving: {
                 category: "Services",
                 title: "loadoutSaving",

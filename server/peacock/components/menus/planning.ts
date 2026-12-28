@@ -330,9 +330,20 @@ export async function getPlanningData(
             SlotName: "disguise",
             SlotId: "3",
             Recommended: {
-                item: typedInv.find(
-                    (item) => item.Unlockable.Id === loadoutData.loadout[3],
-                ),
+                // a saved suit can be one this game doesn't have (ps5Platform.ts)
+                item:
+                    typedInv.find(
+                        (item) => item.Unlockable.Id === loadoutData.loadout[3],
+                    ) ??
+                    typedInv.find(
+                        (item) =>
+                            item.Unlockable.Id ===
+                            controller.inventoryService.getDefaultSuitFor(
+                                sublocation,
+                                gameVersion,
+                                contractData.Metadata.LocationSuitOverride,
+                            ),
+                    ),
                 type: "disguise",
             },
         },

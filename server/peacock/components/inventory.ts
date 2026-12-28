@@ -18,6 +18,7 @@
 
 import { getConfig, getVersionedConfig } from "./configSwizzleManager"
 import type { GameVersion, Unlockable, UserProfile } from "./types/types"
+import { isInPs5Repository } from "./ps5/ps5Platform"
 import {
     brokenItems,
     CONCRETEART_UNLOCKABLES,
@@ -752,7 +753,10 @@ export class InventoryService {
 
         const filtered = unlockables
             .map((unlockable) => {
-                if (brokenItems.includes(unlockable.Guid)) {
+                if (
+                    brokenItems.includes(unlockable.Guid) ||
+                    !isInPs5Repository(unlockable)
+                ) {
                     return undefined
                 }
 

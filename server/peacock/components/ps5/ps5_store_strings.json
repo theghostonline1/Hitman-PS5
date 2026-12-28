@@ -1,0 +1,15 @@
+{
+    "_comment": "Store strings Peacock's PC StoreData.json references that the PS5 game has no LOCR entry for (its store had different categories and did not sell these as separate items). Merged into the PS5 dynamic resources LOCR by tools/ps5_dynamic_resources.py so the Store page shows names instead of raw keys. English only; other languages fall back to these.",
+    "UI_MENU_STORE_CATEGORY_CONTENT_TITLE": "Content",
+    "UI_MENU_STORE_CATEGORY_CELEBRITY_TITLE": "Elusive Target Packs",
+    "UI_MENU_STORE_CATEGORY_COSMETIC_TITLE": "Cosmetics",
+    "GAME_STORE_METADATA_S3_BUNDLE_WOA_DELUXE_TITLE": "HITMAN 3 - Deluxe Edition",
+    "GAME_STORE_METADATA_S3_BUNDLE_SARAJEVO_TITLE_SHORT": "The Sarajevo Six",
+    "GAME_STORE_METADATA_S3_BUNDLE_TRINITY_TITLE_SHORT": "Trinity Pack",
+    "GAME_STORE_METADATA_S3_DLC_ET_FILUR_TITLE_SHORT": "The Requiem Pack",
+    "GAME_STORE_METADATA_S3_DLC_ET_FRENCHMARTINI_TITLE_SHORT": "The Banker Pack",
+    "GAME_STORE_METADATA_S3_DLC_ET_LAMBIC_TITLE_SHORT": "The Splitter Pack",
+    "GAME_STORE_METADATA_S3_DLC_ET_TOMORROWLAND_TITLE_SHORT": "The Drop Pack",
+    "GAME_STORE_METADATA_S3_DLC_ET_SAMBUCA_TITLE_SHORT": "The Undying Pack",
+    "game_bundle_007firstlight": "007 First Light"
+}

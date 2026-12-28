@@ -16,7 +16,7 @@
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { Router } from "express"
+import { Response, Router } from "express"
 import { gameDifficulty, nilUuid, ServerVer, uuidRegex } from "../utils"
 import { json as jsonMiddleware } from "body-parser"
 import { enqueueEvent, newSession } from "../eventHandler"
@@ -229,11 +229,21 @@ legacyContractRouter.post(
     },
 )
 
-legacyContractRouter.post(
-    "/Start",
-    jsonMiddleware(),
-    // @ts-expect-error Has jwt props.
-    (req: RequestWithJwt, res) => {
+/**
+ * ContractSessionsService/Start: creates a contract session and answers with its id. H1/H2 always
+ * play on normal; the PS5 H3 client also starts sessions this way and sends its difficulty
+ * (ps5/ps5Router.ts).
+ *
+ * @param req The request; body is { profileId, contractId, difficultyLevel? }.
+ * @param res The response.
+ * @param difficulty The session's difficulty.
+ */
+export function startContractSession(
+    req: RequestWithJwt,
+    res: Response,
+    difficulty: number,
+): void {
+    {
         if (req.body.profileId !== req.jwt.unique_name) {
             res.status(400).end() // requested for different user id
             return
@@ -285,10 +295,18 @@ legacyContractRouter.post(
             contractSessionId,
             req.body.contractId,
             req.jwt.unique_name,
-            gameDifficulty.normal,
+            difficulty,
             req.gameVersion,
         )
-    },
+    }
+}
+
+legacyContractRouter.post(
+    "/Start",
+    jsonMiddleware(),
+    // @ts-expect-error Has jwt props.
+    (req: RequestWithJwt, res) =>
+        startContractSession(req, res, gameDifficulty.normal),
 )
 
 export { legacyContractRouter }

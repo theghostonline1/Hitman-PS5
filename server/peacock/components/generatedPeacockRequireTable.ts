@@ -78,6 +78,10 @@ import * as stashpoints from "./menus/stashpoints"
 import * as multiplayerMenuData from "./multiplayer/multiplayerMenuData"
 import * as multiplayerService from "./multiplayer/multiplayerService"
 import * as multiplayerUtils from "./multiplayer/multiplayerUtils"
+import * as branding from "./ps5/branding"
+import * as ps5Platform from "./ps5/ps5Platform"
+import * as ps5Router from "./ps5/ps5Router"
+import * as ps5Updater from "./ps5/ps5Updater"
 import * as contextListeners from "./statemachines/contextListeners"
 import * as contractCreation from "./statemachines/contractCreation"
 import * as escalationService from "./contracts/escalations/escalationService"
@@ -145,6 +149,10 @@ export default {
     "@peacockproject/core/multiplayer/multiplayerMenuData": multiplayerMenuData,
     "@peacockproject/core/multiplayer/multiplayerService": multiplayerService,
     "@peacockproject/core/multiplayer/multiplayerUtils": multiplayerUtils,
+    "@peacockproject/core/ps5/branding": branding,
+    "@peacockproject/core/ps5/ps5Platform": ps5Platform,
+    "@peacockproject/core/ps5/ps5Router": ps5Router,
+    "@peacockproject/core/ps5/ps5Updater": ps5Updater,
     "@peacockproject/core/statemachines/contextListeners": contextListeners,
     "@peacockproject/core/statemachines/contractCreation": contractCreation,
     "@peacockproject/core/contracts/escalations/escalationService":
