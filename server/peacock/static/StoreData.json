@@ -1,0 +1,422 @@
+{
+    "Categories": [
+        {
+            "Name": "content",
+            "Items": [
+                {
+                    "ImageUrl": "images/store/upgrade_h3_woa.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_WOA_TITLE_LONG",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3",
+                    "Categories": ["content"],
+                    "PackageName": "locationGolden",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": null,
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_woa_addon.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_WOA_UPGRADE_TITLE_LONG",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--trilogy-premium-add-ons-bundle",
+                    "Categories": ["content"],
+                    "PackageName": "",
+                    "UserWhitelist": ["h3standard"],
+                    "UserBlacklist": [
+                        "h3woaexpansionpartial",
+                        "h3woaexpansionfull"
+                    ],
+                    "Properties": null,
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_woa_addon.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_WOA_UPGRADE_TITLE_LONG",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--trilogy-premium-add-ons-bundle",
+                    "Categories": ["content"],
+                    "PackageName": "h3expansion",
+                    "UserWhitelist": ["h3woaexpansionfull"],
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "SteamOpenUrl": "https://store.steampowered.com/bundle/30335"
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_woa_deluxe_edition.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_WOA_DELUXE_TITLE",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--woa-deluxe-edition",
+                    "Categories": ["content"],
+                    "PackageName": "",
+                    "UserWhitelist": null,
+                    "UserBlacklist": [
+                        "h1legacystandard",
+                        "h1legacyexpansion",
+                        "h3standard",
+                        "h3woaexpansionpartial",
+                        "h3woaexpansionfull"
+                    ],
+                    "Properties": {
+                        "SteamOpenUrl": "https://store.steampowered.com/sub/963308/"
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_expansion_pass.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_EXPANSION_PASS_TITLE",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--hitman-3-deluxe-pack",
+                    "Categories": ["content"],
+                    "PackageName": "h3expansion",
+                    "UserWhitelist": ["h3woaexpansionpartial"],
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h2_expansion_pass_legacy.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_LEGACY_S2_BUNDLE_EXPANSION_PASS_TITLE",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--access-pass-hitman-2-expansion-01",
+                    "Categories": ["content"],
+                    "PackageName": "h2legacyexpansion",
+                    "UserWhitelist": ["h3woaexpansionpartial"],
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_deadlysins_upgrade.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_DEADLY_SINS_TITLE",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--seven-deadly-sins-collection",
+                    "Categories": ["content"],
+                    "PackageName": "",
+                    "UserWhitelist": ["h3woaexpansionpartial"],
+                    "UserBlacklist": ["h3deadlysinsfull"],
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_deadlysins_upgrade.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_DEADLY_SINS_TITLE",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--seven-deadly-sins-collection",
+                    "Categories": ["content"],
+                    "PackageName": "h3DeadlySinsGreed",
+                    "UserWhitelist": ["h3deadlysinsfull"],
+                    "UserBlacklist": ["h3woaexpansionfull"],
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_sarajevo_six.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_BUNDLE_SARAJEVO_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_SARAJEVO_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--sarajevo-six",
+                    "Categories": ["content"],
+                    "PackageName": "h3SarajevoSix",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "disabled_SteamOpenUrl": "https://store.steampowered.com/sub/2475260/",
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                }
+            ]
+        },
+        {
+            "Name": "celebrity",
+            "Items": [
+                {
+                    "ImageUrl": "images/store/addon_et_greentini.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_GREENTINI_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_GREENTINI_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3-woa--the-herbalist-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusiveGreentini",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_et_pomada.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_POMADA_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_POMADA_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--the-wizard-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusivePomada",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_et_filur.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_FILUR_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_FILUR_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--patient-zero-requiem-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusiveFilur",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_et_frenchmartini.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_FRENCHMARTINI_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_FRENCHMARTINI_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--the-banker-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusiveFrenchMartini",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_et_lambic.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_LAMBIC_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_LAMBIC_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--the-splitter-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusiveLambic",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_et_tomorrowland.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_TOMORROWLAND_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_TOMORROWLAND_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--the-drop-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusiveTomorrowland",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/addon_et_sambuca.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_ET_SAMBUCA_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_ET_SAMBUCA_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--the-undying-pack",
+                    "Categories": ["celebrity"],
+                    "PackageName": "h3ElusiveSambuca",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                }
+            ]
+        },
+        {
+            "Name": "cosmetic",
+            "Items": [
+                {
+                    "ImageUrl": "images/store/upgrade_h3_trinity_pack.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_BUNDLE_TRINITY_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_BUNDLE_TRINITY_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--trinity-pack",
+                    "Categories": ["cosmetic"],
+                    "PackageName": "h3PreOrder",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_vanity_eg04.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_VANITY_EG04_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_VANITY_EG04_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3-woa--getaway-pack",
+                    "Categories": ["cosmetic"],
+                    "PackageName": "h3VanityEG04",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "disabled_SteamOpenUrl": "https://store.steampowered.com/sub/4944070/",
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_vanity_sport.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_VANITY_SPORT_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_VANITY_SPORT_TITLE_SHORT",
+                    "ShopId": "https://store.epicgames.com/p/hitman-3--world-champions-pack",
+                    "Categories": ["cosmetic"],
+                    "PackageName": "h3VanitySport",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "disabled_SteamOpenUrl": "https://store.steampowered.com/sub/4542910/",
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_vanity_concrete_art.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_VANITY_CONCRETE_ART_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_VANITY_CONCRETE_ART_TITLE_SHORT",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--street-art-pack",
+                    "Categories": ["cosmetic"],
+                    "PackageName": "h3VanityConcreteArt",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "disabled_SteamOpenUrl": "https://store.steampowered.com/sub/2184790/",
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                },
+                {
+                    "ImageUrl": "images/store/upgrade_h3_vanity_makeshift_scrap.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "GAME_STORE_METADATA_S3_DLC_VANITY_MAKESHIFT_SCRAP_DESCRIPTION",
+                    "Name": "GAME_STORE_METADATA_S3_DLC_VANITY_MAKESHIFT_SCRAP_TITLE_SHORT",
+                    "ShopId": "https://www.epicgames.com/store/p/hitman-3--makeshift-pack",
+                    "Categories": ["cosmetic"],
+                    "PackageName": "h3VanityMakeshiftScrap",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "disabled_SteamOpenUrl": "https://store.steampowered.com/sub/2184791/",
+                        "PS5ServiceLabel": 1,
+                        "PS5DiscServiceLabel": 3,
+                        "SmallTile": true
+                    },
+                    "Entitlements": null
+                }
+            ]
+        },
+        {
+            "Name": "external",
+            "Items": [
+                {
+                    "ImageUrl": "images/store/game_bundle_007firstlight.jpg",
+                    "Price": null,
+                    "Currency": null,
+                    "Description": "007 First Light",
+                    "Name": "game_bundle_007firstlight",
+                    "ShopId": "https://store.epicgames.com/p/007-first-light-182cea",
+                    "Categories": ["external"],
+                    "PackageName": "",
+                    "UserWhitelist": null,
+                    "UserBlacklist": null,
+                    "Properties": {
+                        "SmallTile": false,
+                        "Header": "UI_MENU_PAGE_HUB_ON_BUY_NOW",
+                        "LocalizedName": "007 First Light",
+                        "SteamOpenUrl": "https://store.steampowered.com/app/3768760",
+                        "PS5ServiceLabel": 3,
+                        "PS5DiscServiceLabel": 3,
+                        "ExcludeMacOS": true
+                    },
+                    "Entitlements": null
+                }
+            ]
+        }
+    ]
+}

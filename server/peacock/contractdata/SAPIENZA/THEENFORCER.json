@@ -1,0 +1,61 @@
+{
+    "Data": {
+        "EnableSaving": true,
+        "Objectives": [
+            {
+                "Id": "a26b3339-d6d4-4147-bae1-3addda46db65",
+                "Primary": true,
+                "SuccessEvent": {
+                    "EventName": "Kill",
+                    "EventValues": {
+                        "RepositoryId": "752053dd-2ab7-4d49-897d-97c957f83083"
+                    }
+                }
+            }
+        ],
+        "Bricks": [
+            "assembly:/_PRO/Scenes/Missions/CoastalTown/mission_ts6_mimosa.brick"
+        ],
+        "VR": [
+            {
+                "Quality": "base",
+                "Bricks": [
+                    "assembly:/_pro/Scenes/Bricks/vr_setup.brick",
+                    "assembly:/_pro/scenes/missions/coastaltown/vr_overrides_octopus.brick",
+                    "assembly:/_pro/scenes/missions/coastaltown/vr_overrides_low_performance.brick"
+                ]
+            },
+            {
+                "Quality": "better",
+                "Bricks": [
+                    "assembly:/_pro/Scenes/Bricks/vr_setup.brick",
+                    "assembly:/_pro/scenes/missions/coastaltown/vr_overrides_octopus.brick"
+                ]
+            }
+        ],
+        "GameChangers": []
+    },
+    "Metadata": {
+        "Id": "350ceea9-cfa9-4639-a66b-0d4de586eeee",
+        "IsPublished": true,
+        "Title": "UI_CONTRACT_MIMOSA_TITLE",
+        "Description": "UI_CONTRACT_MIMOSA_DESC",
+        "BriefingVideo": "briefing_mimosa",
+        "DebriefingVideo": "debriefing_mimosa",
+        "CodeName_Hint": "Mimosa",
+        "ScenePath": "assembly:/_PRO/Scenes/Missions/CoastalTown/_scene_octopus.entity",
+        "TileImage": "images/contracts/sarajevosix/Orbis002_Mimosa/Title.jpg",
+        "Location": "LOCATION_COASTALTOWN",
+        "LastUpdate": "2026-06-05T23:42:53.665051Z",
+        "CreationTimestamp": "2012-12-12T12:12:12.743Z",
+        "CreatorUserId": "fadb923c-e6bb-4283-a537-eb4d1150262e",
+        "Type": "orbis",
+        "Release": "1.1.x",
+        "RequiredUnlockable": "ACCESS_SARAJEVO6_MIMOSA",
+        "Entitlements": ["H3_SARAJEVO_SIX"],
+        "Drops": ["ACCESS_SARAJEVO6_GINFIZZ"],
+        "OnlyNeoVR": true,
+        "PublicId": "003897544847"
+    },
+    "UserData": {}
+}

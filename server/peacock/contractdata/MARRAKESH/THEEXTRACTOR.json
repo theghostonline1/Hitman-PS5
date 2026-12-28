@@ -1,0 +1,61 @@
+{
+    "Data": {
+        "EnableSaving": true,
+        "Objectives": [
+            {
+                "Id": "d95dbf36-4f27-47b1-83fb-39c0babf64b4",
+                "Primary": true,
+                "SuccessEvent": {
+                    "EventName": "Kill",
+                    "EventValues": {
+                        "RepositoryId": "756f6462-9c1f-460e-bbf4-331f2916508a"
+                    }
+                }
+            }
+        ],
+        "Bricks": [
+            "assembly:/_pro/scenes/missions/marrakesh/mission_marrakesh_ts6_ginfizz.brick"
+        ],
+        "VR": [
+            {
+                "Quality": "base",
+                "Bricks": [
+                    "assembly:/_pro/Scenes/Bricks/vr_setup.brick",
+                    "assembly:/_PRO/Scenes/missions/marrakesh/vr_overrides_spider.brick",
+                    "assembly:/_PRO/scenes/missions/marrakesh/vr_overrides_low_performance.brick"
+                ]
+            },
+            {
+                "Quality": "better",
+                "Bricks": [
+                    "assembly:/_pro/Scenes/Bricks/vr_setup.brick",
+                    "assembly:/_PRO/Scenes/missions/marrakesh/vr_overrides_spider.brick"
+                ]
+            }
+        ],
+        "GameChangers": []
+    },
+    "Metadata": {
+        "Id": "59966a7f-3348-48da-a56c-4447aa548c85",
+        "IsPublished": true,
+        "Title": "UI_CONTRACT_GINFIZZ_TITLE",
+        "Description": "UI_CONTRACT_GINFIZZ_DESC",
+        "BriefingVideo": "briefing_ginfizz",
+        "DebriefingVideo": "debriefing_ginfizz",
+        "CodeName_Hint": "Ginfizz",
+        "ScenePath": "assembly:/_pro/scenes/missions/marrakesh/_scene_spider.entity",
+        "TileImage": "images/contracts/sarajevosix/Orbis003_GinFizz/Title.jpg",
+        "Location": "LOCATION_MARRAKECH",
+        "LastUpdate": "2026-06-05T23:42:53.6471573Z",
+        "CreationTimestamp": "2012-12-12T12:12:12.743Z",
+        "CreatorUserId": "fadb923c-e6bb-4283-a537-eb4d1150262e",
+        "Type": "orbis",
+        "Release": "1.2.x",
+        "RequiredUnlockable": "ACCESS_SARAJEVO6_GINFIZZ",
+        "Entitlements": ["H3_SARAJEVO_SIX"],
+        "Drops": ["ACCESS_SARAJEVO6_GIMLET"],
+        "OnlyNeoVR": true,
+        "PublicId": "006863305547"
+    },
+    "UserData": {}
+}

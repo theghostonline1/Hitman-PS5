@@ -1,0 +1,14 @@
+{
+    "extends": ["../tsconfig.json"],
+    "compilerOptions": {
+        "allowJs": true,
+        // Reset rootDir to default to make rootDirs take effect
+        "rootDir": null,
+        "rootDirs": ["../components", "."],
+        "paths": {
+            "@peacockproject/core/*": ["./components/*"]
+        }
+    },
+    "include": ["*.ts", "*.js"],
+    "exclude": []
+}

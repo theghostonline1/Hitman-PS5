@@ -1,0 +1,17 @@
+{
+    "name": "@peacockproject/tests",
+    "type": "module",
+    "private": true,
+    "dependencies": {
+        "@vitest/ui": "^5.0.3",
+        "fishery": "^2.4.0",
+        "vite": "^8.0.16",
+        "vitest": "^5.0.3"
+    },
+    "scripts": {
+        "test:main": "vitest --run --config vitest.config.ts",
+        "test:ui": "vitest --config vitest.config.ts --ui",
+        "typecheck-ws": "tsc --noEmit",
+        "tests:update-locr-crcs": "node ./testData/scripts/updateLocrCrcData.mjs"
+    }
+}
