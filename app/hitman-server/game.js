@@ -25,7 +25,7 @@ export const GAME = {
   builds: ['01.017.000', '01.041.000'],
   // 01.038.000 dumps carry the 01.041 game.
   buildNote: {'01.038.000': 'carries the 01.041 game'},
-  state: {key: 'onlineState', label: 'Online state', online: /^(39|4\d)\b|CONNECTED|PROFILE_SYNCHRONIZED|EVENTS_RETRIEVED/},
+  state: {key: 'onlineState', label: 'Online state', online: /^(39|4\d)\b|\bCONNECTED/},
   problems: [
     {key: 'connect', label: 'Can\'t connect', icon: 'globe'},
     {key: 'missing', label: 'Missing pictures, gear or text', icon: 'image'},

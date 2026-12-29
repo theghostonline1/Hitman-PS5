@@ -75,19 +75,22 @@ typedef struct {
   intptr_t    got[NHOOKS];   // GOT slots, in g_hooks order (from the PLT stubs' jmp [rip+x])
   intptr_t    res_disable;   // OnlineResources_Disable console variable (name pointer; int value at +0x18), 0 if none
   const char *title;         // only for this title (a region whose eboot differs), NULL for any
+  int         connected;     // the online state that means connected
+  intptr_t    users;         // the game's user object (cached sign-in state, see fix_signin), 0 if not known
 } build_t;
 
 static const build_t BUILDS[] = {
     // 01.017.000 USA (PPSA16388): the same build as below with 0x70 more code, so its stub area
     // starts at 0x1c03d50 and only 0x2b0 bytes are left before the page ends. Found by Scriv.
+    // The PLT and the data are where the EU build has them (the lazy GOT values in reports show it).
     {"01.017.000 USA", 0x1c88dc5, 0x1c558a0, 0x1c240d4, 0x3c6b510, 0x3c6b7d8, 0x1c03d50, 0x2572000, 0x5718000, 23,
      {0x25645c0, 0x25645c8, 0x25645d0, 0x2564a28, 0x2564968, 0x2564888, 0x2564600, 0x2564608, 0x25645f8, 0x25645f0,
-      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0, "PPSA16388"},
+      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0, "PPSA16388", 38, 0x3d2e280},
     // 01.017.000, eboot.bin sha256 4a7aad32...5bed. Text ends at 0x1c03cdc; the RELRO segment ends
     // at 0x25719b0 in the file, its pages run to 0x2574000 (TLS template 0x25719c0-0x2571a68).
     {"01.017.000", 0x1c88dc5, 0x1c558a0, 0x1c240d4, 0x3c6b510, 0x3c6b7d8, 0x1c03ce0, 0x2572000, 0x5718000, 23,
      {0x25645c0, 0x25645c8, 0x25645d0, 0x2564a28, 0x2564968, 0x2564888, 0x2564600, 0x2564608, 0x25645f8, 0x25645f0,
-      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0, NULL},
+      0x2564648, 0x2564650, 0x2564658, 0x2564660, 0x25645b8}, 0, NULL, 38, 0x3d2e280},
     // 01.041.000 (client 8.23.0), eboot.bin (fself) sha256 7a2626a4...1bca. Text ends at 0x1b7821c;
     // the RELRO segment's file part ends at 0x24a4440 (SCE_PROCPARAM last), its pages run to
     // 0x24a8000, and nothing in the eboot points into that tail.
@@ -96,7 +99,7 @@ static const build_t BUILDS[] = {
       0x2494c18, 0x2494c20, 0x2494c30, 0x2494c28, 0x2494c78},
      // OnlineResources_Disable defaults to 1 here (static init at 0xcbcfc3), which skips the dynamic
      // resources fetch (0xcf9067), so the hitman-server package never mounts.
-     0x3bbf258, NULL},
+     0x3bbf258, NULL, 40, 0},
     // The "v01.041 -4xx" backport (fakelib + libc for low firmware) ships a newer eboot than
     // 01.041.000: client 8.25.0, eboot.bin (fself) sha256 7064b7d4...7d07. Text ends at 0x1bd073c;
     // the RELRO segment's file part ends at 0x25245e0 (SCE_PROCPARAM last), its pages run to
@@ -106,7 +109,7 @@ static const build_t BUILDS[] = {
     {"01.041.000 backport", 0x21670dc, 0x212ae9d, 0x2175d38, 0x3c46e58, 0x3cedcf8, 0x1bd0740, 0x2525000, 0x5720000, 38,
      {0x25147d0, 0x25147d8, 0x2514808, 0x2514b60, 0x2514b90, 0x2514b48, 0x2514828, 0x2514830, 0x2514838, 0x2514820,
       0x25147e0, 0x25147e8, 0x25147f8, 0x25147f0, 0x2514840},
-     0x3c476d8, NULL},
+     0x3c476d8, NULL, 40, 0},
 };
 #define NBUILDS (sizeof(BUILDS) / sizeof(BUILDS[0]))
 
@@ -161,20 +164,23 @@ typedef struct {
   char        repl[32];  // written over the same length, NUL padded
 } patch_t;
 
-// UI_CONNECTION_STATUS_* order from the network map (section 2). That the field above indexes
-// this table is inferred; the raw number is always reported next to the name.
+// UI_CONNECTION_STATUS_*, as the game itself names its states (01.017.000: sub_c493dc takes entry state - 1
+// of the table at 0x241b828). Up to 0.5.3 this list was one off: 6 was logged as FETCH_API_VERSION, but it is
+// the sign-in check, which sends nothing. The 01.041 clients number 25 to 28 and the end differently.
 static const char *state_name(int s) {
-  static const char *const N[40] = {
-      "OFFLINE", "OFFLINE", "BEGIN_CONNECTION_FLOW", "DISCONNECTED", "BEGIN_CONNECTION_FLOW", "PREAUTHENTICATE",
+  static const char *const N[37] = {
+      "not started", "OFFLINE", "OFFLINE", "BEGIN_CONNECTION_FLOW", "DISCONNECTED", "BEGIN_CONNECTION_FLOW", "PREAUTHENTICATE",
       "FETCH_API_VERSION", "FETCH_API_VERSION", "API_VERSION_RECEIVED", "FETCHING_CONFIGURATION",
-      "CONFIGURATION_RECEIVED", "ONLINE_CONSENT_CONFIRMATION", NULL, NULL, "AUTHENTICATING",
-      "AUTHENTICATION_RECEIVED", "ENTITLEMENTS_SYNCHRONIZE", "ENTITLEMENTS_SYNCHRONIZE", "AUTHENTICATING_GAMESERVICE",
-      "AUTHENTICATING_GAMESERVICE_RECEIVED", "FSP_IOI_ACCOUNT_SIGNUP", "FETCHING_OFFLINE_CACHE_DB_DIFF",
-      "OFFLINE_CACHE_DB_DIFF_RECEIVED", "FETCHING_DYNAMIC_RESOURCES", "DYNAMIC_RESOURCES_MOUNTED", NULL,
-      "FETCHING_PLATFORM_USERINFO", "PLATFORM_USERINFO_RECEIVED", NULL, NULL, "FETCHING_PROFILE", "PROFILE_RECEIVED",
-      "SYNCHRONIZING_PROFILE", "PROFILE_SYNCHRONIZED", "RETRIEVING_EVENTS", "EVENTS_RETRIEVED",
-      "WAITING_FOR_SYNCHRONIZING_EVENTS", NULL, NULL, "CONNECTED"};
-  return s >= 0 && s < 40 && N[s] ? N[s] : "?";
+      "CONFIGURATION_RECEIVED", "ONLINE_CONSENT_CONFIRMATION", "BEGIN_CONNECTION_FLOW", "BEGIN_CONNECTION_FLOW",
+      "AUTHENTICATING", "AUTHENTICATION_RECEIVED", "ENTITLEMENTS_SYNCHRONIZE", "ENTITLEMENTS_SYNCHRONIZE",
+      "AUTHENTICATING_GAMESERVICE", "AUTHENTICATING_GAMESERVICE_RECEIVED", "FSP_IOI_ACCOUNT_SIGNUP",
+      "FETCHING_OFFLINE_CACHE_DB_DIFF", "OFFLINE_CACHE_DB_DIFF_RECEIVED", "FETCHING_DYNAMIC_RESOURCES",
+      "DYNAMIC_RESOURCES_MOUNTED", "BEGIN_CONNECTION_FLOW", "FETCHING_PLATFORM_USERINFO", "PLATFORM_USERINFO_RECEIVED",
+      "BEGIN_CONNECTION_FLOW", "BEGIN_CONNECTION_FLOW", "FETCHING_PROFILE", "PROFILE_RECEIVED", "SYNCHRONIZING_PROFILE",
+      "PROFILE_SYNCHRONIZED", "RETRIEVING_EVENTS", "EVENTS_RETRIEVED"};
+  if (s == g_build->connected) return "CONNECTED";
+  if (g_build->connected != 38 && s >= 25 && s <= 28) return "?";
+  return s >= 0 && s < 37 ? N[s] : "?";
 }
 
 // The game is stopped while a Media app (the console app) is in front: its memory reads back
@@ -451,13 +457,19 @@ static intptr_t g_real_getter[3];
 
 uint64_t patcher_fallback_account(void) { return g_fallback_account; }
 
-// The stubs call the real getters, whose addresses come from libSceNpManager. On one launch the
-// lookup failed although the library was in (the game's other NP imports were already bound into
-// it, and the dynamic linker was busy: "GOT page is busy" in the same tick), so the stubs went in
-// without the real getters, the game logged in with the fallback identity and Peacock gave it a new,
-// empty profile (server.log 12-13 05:22). So the lookup is retried on every tick for a while before
-// the stubs are written without it. Until then the game keeps its own NP functions, as it already
-// does for the calls it makes before the patcher attaches.
+// When the stubs go in. The game asks sceNpGetState once, when the player logs in (sub_103bd2a, a second or so
+// after the start), and keeps the answer: "signed out" there and online state 6 later opens Sony's sign-in
+// window and waits in it, without one request to this server (reports of 0.5.2: USA 01.017.000 stayed on
+// "connecting"). There the stubs went in while the dynamic linker was still at work, the linker bound the slots
+// over them, and they were pointed back 3 s later (REBIND_SETTLE_US), after the login. So they go in once, after
+// the linker: patch_process returns when the game's static init has filled online_VersionConfigDomain, and
+// linker_done() then waits for the libraries the game loads itself (libSceNpAuth's four slots were bound 0.1 to
+// 0.5 s after that in reports of 01.041.000). In every report all slots were bound before online state 1.
+//
+// The stubs call the real getters, whose addresses come from libSceNpManager. On some launches that lookup
+// fails although the library is in, and the game then logged in with the fallback identity and got a new, empty
+// Peacock profile (server.log 12-13 05:22). The slots the linker has bound hold the same addresses, so they are
+// used then. Only when they don't either (another instance's stubs are in them) the lookup is tried for a while.
 #define NP_WAIT_US (10 * 1000000)
 static pid_t    g_np_wait_pid = -1;
 static int64_t  g_np_wait_since;
@@ -471,6 +483,7 @@ static intptr_t g_hook_seen[NHOOKS];      // the value a rebound slot was last s
 static int64_t  g_hook_seen_at[NHOOKS];   // and since when
 #define REBIND_SETTLE_US (3 * 1000000)
 static int      g_hook_retries;
+static bool     g_hooks_in;               // every PSN slot held its stub on the last tick
 static intptr_t g_stub_addr[NHOOKS];
 static size_t   g_stub_used;       // bytes of the stub area the PSN stubs use
 static int      g_ent_state;       // 0 not tried, 1 installed, -1 gave up (fits or table failed)
@@ -639,14 +652,36 @@ static bool upgrade_getter(pid_t pid, intptr_t base, size_t i, intptr_t real) {
   return true;
 }
 
+// True when no PSN slot waits for the dynamic linker any more. An unbound slot points back into the eboot (its
+// PLT entry). Past online state 0 the game is done loading: what is still unbound then binds at its first call,
+// so it can be written.
+static bool linker_done(pid_t pid, intptr_t base) {
+  int32_t state = 0;
+  if (mem_read(pid, base + g_build->online_state, &state, sizeof(state)) || state != 0) return true;
+  for (int i = 0; i < HOOK_ENTITLEMENTS; i++) {
+    intptr_t now = 0;
+    if (mem_read(pid, base + g_build->got[i], &now, sizeof(now)) || !now ||
+        (now >= base && now < base + g_build->stub_area))
+      return false;
+  }
+  return true;
+}
+
 // Writes the stubs once per game process and (re)points the GOT slots at them. Safe to call on
 // every tick: a slot the dynamic linker rebinds is pointed back. Returns the number of slots set.
 static int psn_hooks(pid_t pid, intptr_t base) {
   if (!g_cfg.psn_bypass) return 0;
   if (g_hooked_pid != pid) {
+    g_hooks_in = false;
+    if (!linker_done(pid, base)) return 0;  // psn_hooks runs again on the next tick
     uint32_t np = 0;
     bool     have_np = kernel_dynlib_handle(pid, "libSceNpManager.sprx", &np) == 0;
-    if (!have_np) {
+    intptr_t bound[3] = {0, 0, 0};
+    bool     from_slots = !have_np;
+    for (int i = 0; i < 3 && from_slots; i++)
+      from_slots = !mem_read(pid, base + g_build->got[i], &bound[i], sizeof(bound[i])) && bound[i] &&
+                   (bound[i] < base || bound[i] >= base + g_build->span);
+    if (!have_np && !from_slots) {
       int64_t t = now_micros();
       if (g_np_wait_pid != pid) {
         g_np_wait_pid = pid;
@@ -664,11 +699,12 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     char     online_id[17], country[4];
     uint64_t account_id;
     psn_identity(online_id, &account_id, country);
-    intptr_t real_online = have_np ? kernel_dynlib_dlsym(pid, np, "sceNpGetOnlineId") : 0;
-    intptr_t real_account = have_np ? kernel_dynlib_dlsym(pid, np, "sceNpGetAccountIdA") : 0;
-    intptr_t real_country = have_np ? kernel_dynlib_dlsym(pid, np, "sceNpGetAccountCountryA") : 0;
+    intptr_t real_online = have_np ? kernel_dynlib_dlsym(pid, np, "sceNpGetOnlineId") : from_slots ? bound[0] : 0;
+    intptr_t real_account = have_np ? kernel_dynlib_dlsym(pid, np, "sceNpGetAccountIdA") : from_slots ? bound[1] : 0;
+    intptr_t real_country = have_np ? kernel_dynlib_dlsym(pid, np, "sceNpGetAccountCountryA") : from_slots ? bound[2] : 0;
     LOGI("patcher: PSN bypass, fallback identity %s / %llu / %s; libSceNpManager %s, real getters %lx %lx %lx",
-         online_id, (unsigned long long)account_id, country, have_np ? "found" : "not found", (long)real_online,
+         online_id, (unsigned long long)account_id, country,
+         have_np ? "found" : from_slots ? "not found, taken from the game's slots" : "not found", (long)real_online,
          (long)real_account, (long)real_country);
     memcpy(g_fb_online, online_id, sizeof(g_fb_online));
     memcpy(g_fb_country, country, sizeof(g_fb_country));
@@ -721,7 +757,8 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     LOGI("patcher: %zu bytes of PSN stubs at 0x%lx", code.n, (long)(base + g_build->stub_area));
   }
 
-  int set = 0, waiting = 0;
+  int set = 0, waiting = 0, in = 0;
+  g_hooks_in = false;
   for (size_t i = 0; i < NHOOKS; i++) {
     if (!g_stub_addr[i]) continue;
     intptr_t slot = base + g_build->got[i], now = 0;
@@ -732,6 +769,7 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     if (now == g_stub_addr[i]) {
       g_hook_fails[i] = 0;  // a write whose protection restore failed still went in
       g_hook_done[i] = true;
+      in += i < HOOK_ENTITLEMENTS;
       continue;
     }
     // A slot the dynamic linker rebound (a library loading binds every jmpslot to it) is pointed back
@@ -750,11 +788,12 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     if (mem_write(pid, slot, &g_stub_addr[i], sizeof(intptr_t)) == 0) {
       g_hook_done[i] = true;
       set++;
-      // A slot still pointing into the eboot is unresolved (lazy binding): the game has not called
-      // it yet. One pointing into a library means it was called before the hook.
+      in += i < HOOK_ENTITLEMENTS;
+      // A slot still pointing into the eboot is not bound yet; one pointing into a library was bound by the
+      // dynamic linker, which says nothing about whether the game has called it.
       bool early = now >= base && now < base + g_build->stub_area;
       LOGI("patcher: %s -> stub (was 0x%lx, %s%s)", g_hooks[i].name, (long)now,
-           early ? "not called yet" : "already called before the hook", g_hook_fails[i] ? ", on a retry" : "");
+           early ? "not bound yet" : "bound by the linker", g_hook_fails[i] ? ", on a retry" : "");
       g_hook_fails[i] = 0;
     } else {
       waiting++;
@@ -766,6 +805,7 @@ static int psn_hooks(pid_t pid, intptr_t base) {
              g_hooks[i].name, HOOK_GIVE_UP);
     }
   }
+  g_hooks_in = in == HOOK_ENTITLEMENTS;
   if (!waiting && g_hook_retries) {
     LOGI("patcher: every PSN hook is in (%d retries on a busy page)", g_hook_retries);
     g_hook_retries = 0;
@@ -833,6 +873,110 @@ static void entitlement_hook(pid_t pid, intptr_t base) {
   g_ent_state = 1;
   LOGI("patcher: %u add-on(s) from other titles listed to the game (real fn 0x%lx): %s", table.count, (long)real,
        names);
+}
+
+// ---------------------------------------------------------------- the sign-in state the game keeps
+// Read from the 01.017.000 eboot. At the player's login (sub_103bd2a) the game asks sceNpGetState and keeps the
+// answer per player: 1 signed out, 2 signed in. Online state 6 (sub_c82c08) only goes on with 2; otherwise it opens
+// Sony's sign-in window (sub_c83062) and waits for it. A server started after that login finds "signed out" there,
+// and no stub is asked again. Its offsets in the user object (build_t.users):
+#define USER_INDEX    0xb4   // int32, the player in use, -1 for none
+#define USER_ENTRY    0xc8   // eight entries, 0x20 apart, each starting with its own number (0 to 7)
+#define USER_SIGNIN   0xcd   // the kept answer, in the entry (0 not asked yet)
+#define USER_FLAG     0x328  // "signed in", from which the game sets that answer again on a login event
+#define USER_LEN      0x280  // bytes read from USER_INDEX on
+#define SIGNIN_WINDOW 0x847  // from online_state: Sony's sign-in window is open (online manager + 0x85f)
+
+// The kept answer (0, 1, 2), or -1 when it isn't known for this build or no player is there yet. The eight
+// numbered entries prove that this is the user object; *at is the answer's address.
+static int signin_state(pid_t pid, intptr_t base, intptr_t *at) {
+  uint8_t u[USER_LEN];
+  int32_t index, number;
+  if (!g_build->users || mem_read(pid, base + g_build->users + USER_INDEX, u, sizeof(u))) return -1;
+  memcpy(&index, u, sizeof(index));
+  if (index < 0 || index > 7) return -1;
+  for (int i = 0; i < 8; i++) {
+    memcpy(&number, u + USER_ENTRY - USER_INDEX + 0x20 * i, sizeof(number));
+    if (number != i) return -1;
+  }
+  intptr_t off = USER_SIGNIN + 0x20 * index;
+  if (at) *at = base + g_build->users + off;
+  uint8_t v = u[off - USER_INDEX];
+  return v <= 2 ? v : -1;
+}
+
+// Once every stub is in, "signed out" becomes what the stubs would have answered.
+static void fix_signin(pid_t pid, intptr_t base) {
+  static pid_t told = -1;
+  intptr_t     at = 0;
+  if (!g_cfg.psn_bypass || g_hooked_pid != pid || !g_hooks_in || signin_state(pid, base, &at) != 1) return;
+  uint8_t flag = 1, in = 2;
+  if (mem_write(pid, base + g_build->users + USER_FLAG, &flag, 1) || mem_write(pid, at, &in, 1)) return;
+  if (told == pid) return;
+  told = pid;
+  LOGI("patcher: the game had noted \"signed out\" at the player's login, before the PSN stubs were in; it is signed in now");
+}
+
+// ---------------------------------------------------------------- connecting, but nothing arrives
+// Online states 5 to 9 lead up to the first answer from this server. A game that stays there without a request
+// left nothing in the log up to 0.5.3: say once what it is waiting on, in the log and in the app.
+#define STALL_US (10 * 1000000)
+static int64_t  g_stall_since;    // 0: not in those states, or the game was suspended
+static unsigned g_stall_requests, g_game_requests;  // the game's requests when it got there, and when it started
+
+static void report_stall(pid_t pid, intptr_t base, int state) {
+  char    scheme[12] = {0}, host[23] = {0}, def[17] = {0}, domain[33] = {0};
+  uint8_t window = 0;
+  int     signin = signin_state(pid, base, NULL);
+  mem_read(pid, base + g_build->scheme, scheme, sizeof(scheme) - 1);
+  mem_read(pid, base + g_build->auth_host, host, sizeof(host) - 1);
+  mem_read(pid, base + g_build->domain_def, def, sizeof(def) - 1);
+  mem_read(pid, base + g_build->domain_var, domain, sizeof(domain) - 1);
+  if (g_build->users) mem_read(pid, base + g_build->online_state + SIGNIN_WINDOW, &window, 1);
+  static const char *const SIGNIN[] = {"not known", "not asked yet", "signed out", "signed in"};
+  LOGW("patcher: the game has been in online state %d (%s) for %d s and asked this server for nothing (%u requests since "
+       "it started, port %d); sign-in the game noted: %s; Sony's sign-in window: %s",
+       state, state_name(state), STALL_US / 1000000, http_game_requests() - g_game_requests, g_cfg.port,
+       SIGNIN[signin + 1], !g_build->users ? "not known" : window ? "open" : "not open");
+  LOGI("patcher: in the game's memory: scheme \"%s\", auth host \"%s\", default domain \"%s\", domain \"%s\"", scheme, host, def, domain);
+  for (int half = 0; half < 2; half++) {
+    char   line[320] = "";
+    size_t n = 0;
+    for (int i = half * 7; i < half * 7 + 7 && n < sizeof(line); i++) {
+      intptr_t now = 0;
+      char     v[24] = "unreadable";
+      if (!mem_read(pid, base + g_build->got[i], &now, sizeof(now)))
+        snprintf(v, sizeof(v), now && now == g_stub_addr[i] ? "stub" : "0x%lx", (long)now);
+      n += (size_t)snprintf(line + n, sizeof(line) - n, "%s%s %s", n ? ", " : "", g_hooks[i].name + 5, v);
+    }
+    LOGI("patcher: PSN slots: %s", line);
+  }
+  if (window)
+    diag_warn("Sony's sign-in window is open in HITMAN 3 and the game waits for it. Close that window. If you don't see one, "
+              "close the game and start it again.");
+  else if (state <= 6)
+    diag_warn("HITMAN 3 waits for the PSN sign-in (online state %d) and asked this server for nothing. Close the game, "
+              "start the server first, then the game.", state);
+  else
+    diag_warn("HITMAN 3 has been connecting for %d s (online state %d) and nothing reached this server. Start the game "
+              "again. If it stays like this, send a report.", STALL_US / 1000000, state);
+}
+
+static void watch_stall(pid_t pid, intptr_t base, int state) {
+  static pid_t told = -1;
+  if (state < 5 || state > 9) {
+    g_stall_since = 0;
+    if (told == pid) told = -1;  // a later try to connect is reported again
+    return;
+  }
+  int64_t t = now_micros();
+  if (!g_stall_since) {
+    g_stall_since = t;
+    g_stall_requests = http_game_requests();
+  } else if (told != pid && t - g_stall_since >= STALL_US && http_game_requests() == g_stall_requests) {
+    told = pid;
+    report_stall(pid, base, state);
+  }
 }
 
 typedef enum { PATCH_OK, PATCH_RETRY, PATCH_WRONG_BUILD, PATCH_GONE } patch_rc_t;
@@ -922,7 +1066,6 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
         LOGI("patcher: %s -> %s", patches[i].what, patches[i].repl);
       }
       if (!all_written) continue;
-      if (psn_hooks(pid, base) < 0) notify("HITMAN local server: PSN bypass failed, see server.log");
       rodata_done = true;
     }
 
@@ -993,7 +1136,7 @@ static void *patcher_main(void *arg) {
   bool was_stopped = false;
   pid_t    handled = -1;
   intptr_t base = 0;
-  int      last_state = -1000, attempts = 0, ticks = 0;
+  int      last_state = -1000, attempts = 0, ticks = 0, hook_errors = 0;
   bool     final = false;
   for (;;) {
     pid_t pid = find_game();
@@ -1013,10 +1156,14 @@ static void *patcher_main(void *arg) {
       attempts = 0;
       final = false;
       last_state = -1000;
+      hook_errors = 0;
+      g_stall_since = 0;
+      g_game_requests = http_game_requests();
     }
     if (g_game_stopped) {
       set_status("pid %d is suspended behind an app, waiting", pid);
       was_stopped = true;
+      g_stall_since = 0;  // the game stands still behind the app: that is not a stall
       usleep(500 * 1000);
       continue;
     }
@@ -1044,13 +1191,18 @@ static void *patcher_main(void *arg) {
       }
     }
     if (base) {
-      psn_hooks(pid, base);
+      // A few tries: the reason is logged each time, and stubs that don't fit won't fit later either.
+      if (hook_errors < 5 && psn_hooks(pid, base) < 0 && ++hook_errors == 5)
+        notify("HITMAN local server: PSN bypass failed, see server.log");
+      fix_signin(pid, base);
       entitlement_hook(pid, base);  // installs once the game binds the entitlement function
       if (++ticks % 50 == 0) verify_patch(pid, base);  // every ~5 s
     }
     // Follow the game's connection state so the log shows how far the online flow gets.
     int32_t state;
-    if (base && mem_read(pid, base + g_build->online_state, &state, sizeof(state)) == 0 && state != last_state) {
+    bool have_state = base && mem_read(pid, base + g_build->online_state, &state, sizeof(state)) == 0;
+    if (have_state) watch_stall(pid, base, state);
+    if (have_state && state != last_state) {
       // Re-read what the config URL is built from, in case the game rewrote it after the patch.
       char scheme[12] = {0}, domain[33] = {0};
       mem_read(pid, base + g_build->scheme, scheme, sizeof(scheme) - 1);
@@ -1062,7 +1214,8 @@ static void *patcher_main(void *arg) {
       diag_set("onlineState", "%d %s", state, state_name(state));
       last_state = state;
     }
-    usleep(100 * 1000);
+    // Quicker while the PSN stubs wait for the linker: the player's login follows within a second.
+    usleep(base && g_cfg.psn_bypass && g_hooked_pid != pid && hook_errors == 0 ? POLL_US : 100 * 1000);
   }
   return NULL;
 }

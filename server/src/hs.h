@@ -129,6 +129,8 @@ void http_res_error(http_res_t *res, int status, const char *error, const char *
 int  http_listen(const char *bind_addr, int port);  // 0, or an errno value
 void http_run(http_handler_t handler);                // accept loop, returns after http_stop()
 void http_stop(void);
+// Requests that came from this console, without the app's own (/__status, /healthz): the game's.
+unsigned http_game_requests(void);
 // The query string with the values of secret-looking keys replaced, for logging.
 void http_redact_query(const char *query, char *out, size_t n);
 // Form body (key=value&...) with every value outside a small allowlist replaced, for logging.

@@ -56,6 +56,16 @@ build/stub_test: test/stub_test.c src/x86stub.h
 	@mkdir -p build
 	$(CC) -arch x86_64 -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Werror -Isrc -o $@ test/stub_test.c
 
+# The patcher against a simulated game (test/patcher_test.c): when the PSN hooks go in, the sign-in the game
+# keeps, and what the log says when nothing arrives. "build/patcher_test -v" prints every scene's log.
+patchtest: build/patcher_test
+	./build/patcher_test
+
+build/patcher_test: test/patcher_test.c src/patcher.c src/x86stub.h src/hs.h src/diag.h $(wildcard test/ps5stub/*/*.h)
+	@mkdir -p build
+	$(CC) -arch x86_64 -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -D__PROSPERO__=1 -Dusleep=sim_usleep \
+	  -Itest/ps5stub -Isrc $(HOST_CFLAGS) -o $@ test/patcher_test.c
+
 # The watchdog finds hitman-qjs under whatever name it was uploaded with.
 findtest: build/find_qjs_test
 	./build/find_qjs_test
@@ -112,7 +122,7 @@ $(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h $(
 	@mkdir -p build
 	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL -DHS_HAVE_ZSTD $$(curl-config --cflags) $$(pkg-config --cflags libzstd) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs) $$(pkg-config --libs libzstd)
 
-test: $(HOST) $(QJS_HOST) stubtest findtest
+test: $(HOST) $(QJS_HOST) stubtest patchtest findtest
 	python3 -I test/flow_test.py $(HOST)
 	python3 -I test/proxy_test.py $(HOST)
 	python3 -I ../tests/ps5_peacock_e2e.py
@@ -123,4 +133,4 @@ test: $(HOST) $(QJS_HOST) stubtest findtest
 clean:
 	rm -rf build $(ELF)
 
-.PHONY: all host test stubtest findtest clean
+.PHONY: all host test stubtest patchtest findtest clean

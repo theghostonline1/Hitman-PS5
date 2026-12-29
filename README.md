@@ -93,6 +93,9 @@ console.
 - `http://<ps5-ip>:8000/healthz` shows the payload version, whether the server
   is running, and the game's online state.
 - Logs on the PS5: `/data/hitman-server/server.log` and `/data/hitman-qjs/server.log`.
+- The game stays on "connecting" and its online state is 6? It waits for the PSN sign-in and
+  hasn't asked the server for anything yet. Close the game, check that the server is running, then
+  start the game again. `server.log` says what it was waiting for.
 - "Failed to fetch version information for the Hitman server"? `hitman-qjs`
   isn't running yet. `hitman-server` starts it within about 15 seconds and
   healthz shows what it's doing. You can also load `hitman-qjs` from Payload

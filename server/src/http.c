@@ -39,6 +39,7 @@ static char         g_listen_addr[64];
 static int          g_listen_port;
 static volatile int g_stopping;
 static int          g_active;  // open connections, updated with __atomic builtins
+static unsigned     g_game_requests;  // see http_game_requests, the same
 
 // ------------------------------------------------------------------ buffered socket reads
 
@@ -579,6 +580,8 @@ static void *conn_main(void *arg) {
     struct timeval t0, t1;
     gettimeofday(&t0, NULL);
     res.status = 500;
+    if (c->loopback && strncmp(req.path, "/__", 3) && strcmp(req.path, "/healthz"))
+      __atomic_add_fetch(&g_game_requests, 1, __ATOMIC_RELAXED);
     c->handler(&req, &res);
     gettimeofday(&t1, NULL);
     long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000;
@@ -701,6 +704,8 @@ void http_run(http_handler_t handler) {
   }
   pthread_attr_destroy(&attr);
 }
+
+unsigned http_game_requests(void) { return __atomic_load_n(&g_game_requests, __ATOMIC_RELAXED); }
 
 void http_stop(void) {
   g_stopping = 1;
