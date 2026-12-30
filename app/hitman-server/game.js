@@ -9,8 +9,7 @@ export const GAME = {
   // Whose work the server is built on: first in Settings, about (AGPL-3.0).
   credit: 'Built on Peacock by The Peacock Project and its contributors, AGPL-3.0 (github.com/thepeacockproject/Peacock). Not affiliated with or endorsed by them.',
   report: 'hitman',
-  version: '0.5.2',
-  app: '0.5.3',  // the app's own version, when only the app changed since the server's
+  version: '0.5.4',
   colors: {accent: '#d0232b', hi: '#ff5a5f', deep: '#6e0f14', tint: '#ffc2c4', onAccent: '#ffffff',
     wash: ['#e3313a', '#7a1118'], ink: '#0e0909', panel: '#1b1112', raised: '#251718', lifted: '#311e20',
     line: '#432a2c', muted: '#a8999a', soft: '#e4d6d7', snow: '#f8f2f2'},
