@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import random
+import re
 import socket
 import subprocess
 import sys
@@ -35,13 +36,32 @@ def free_port():
 
 
 def lan_ip():
+    """An address of this computer other than loopback that it can reach itself on. With a VPN up the address towards
+    the internet is the tunnel's, and a connection to that one may go nowhere, whoever listens."""
+    found = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
             s.connect(("192.0.2.1", 9))  # no packet is sent for a UDP connect
-            ip = s.getsockname()[0]
+            found.append(s.getsockname()[0])
         except OSError:
-            return None
-    return None if ip.startswith("127.") else ip
+            pass
+    try:
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True).stdout
+        found += [a for a in re.findall(r"inet (?:addr:)?([0-9.]+)", out) if a not in found]
+    except OSError:
+        pass
+    for ip in found:
+        if ip.startswith("127."):
+            continue
+        with socket.socket() as plain:
+            try:
+                plain.bind((ip, 0))
+                plain.listen(1)
+                socket.create_connection(plain.getsockname(), timeout=1).close()
+                return ip
+            except OSError:
+                continue
+    return None
 
 
 BINARY = random.Random(47).randbytes(1 << 20)
