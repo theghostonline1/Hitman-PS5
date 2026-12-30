@@ -29,6 +29,14 @@
   ];
   const REKEY = new Map(REKEY_PATHS.map((p) => [runtimeId(p.replace("{}", "pc")), [runtimeId(p.replace("{}", "ps5")), p.replace("{}", "ps5")]]));
 
+  // A running game's files as it sees them: /mnt/sandbox/<title>_000/app0, or _001 and up when the number before is
+  // still taken (a report of 11-16: only _001 was there, and the game counted as not running).
+  function sandboxes(title) {
+    let names = [];
+    try { names = fs.readdirSync("/mnt/sandbox").filter((n) => n.length === title.length + 4 && n.startsWith(`${title}_`) && /_\d{3}$/.test(n)).sort(); } catch (_) {}
+    return (names.length ? names : [`${title}_000`]).map((n) => `/mnt/sandbox/${n}/app0`);
+  }
+
   const log = (msg) => { try { __host.print("[ps5pkg] " + msg); } catch (_) {} };
   // What the builder last saw, for the console app's report (/__file?name=ps5/ps5pkg-status.json):
   // the folders it looked in and what each held, the packages it used and the repository's size.
@@ -166,7 +174,7 @@
   // Where that .pkg can be read. Its folder is mounted into the game's sandbox while the game runs, and an installed
   // game's .pkg is where the console keeps it; size (rounded up to page) is what the index was made for.
   function pkgFile(root, rel, size, page) {
-    const places = [`${root}/${rel}`, ...TITLES.map((t) => `/mnt/sandbox/${t}_000/app0/${rel}`),
+    const places = [`${root}/${rel}`, ...TITLES.flatMap(sandboxes).map((app0) => `${app0}/${rel}`),
       ...APP_ROOTS.flatMap((r) => TITLES.map((t) => `${r}/${t}/app.pkg`))];
     let other = "";
     for (const p of places) {
@@ -364,7 +372,7 @@
   // mounts of an installed game, and the folder ShadowMountPlus mounts it from.
   function updateDirs() {
     return TITLES.flatMap((t) => {
-      const dirs = [`/mnt/sandbox/${t}_000/app0`, `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`,
+      const dirs = [...sandboxes(t), `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`,
         `/mnt/sandbox/pfsmnt/${t}-patch0`, `/system_ex/app/${t}`];
       for (const root of APP_ROOTS) try { dirs.push(fs.readFileSync(`${root}/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
       return dirs;
@@ -524,8 +532,7 @@
     if (entry.type !== "REPO") throw new Error(`${hex(BASE_REPO)} is a ${entry.type}, not a REPO`);
     const items = JSON.parse(repo.toString("utf8"));
     log(`base repository: ${repo.length} bytes, ${entry.refs} references, ${items.length} entries`);
-    saveStatus({ builder: BUILDER_VERSION, repoEntries: items.length, repoBytes: repo.length, patches: sources.length - 1,
-      sources: sources.map((p) => { try { return [p, sizeOf(p)[0]]; } catch (_) { return [p, -1]; } }) });
+    saveStatus({ builder: BUILDER_VERSION, repoEntries: items.length, repoBytes: repo.length, ...packagesUsed(sources) });
     const dyn = { hash: DYNAMIC_REPO, sizeField: 0, stored: repo, raw: entry.raw, type: "REPO" };
     const pkg = readPackage(path.join(resources, "dynamic_resources_h3.rpkg"));
     const locale = JSON.parse(fs.readFileSync(path.join(resources, "locale.json"), "utf8"));
@@ -608,7 +615,7 @@
 
   // report (optional): gets [folder, what it holds] for every candidate that exists.
   function findChunk0(report) {
-    const apps = TITLES.flatMap((t) => [`/mnt/sandbox/${t}_000/app0`, `/system_ex/app/${t}`, `/mnt/sandbox/pfsmnt/${t}-app0`,
+    const apps = TITLES.flatMap((t) => [...sandboxes(t), `/system_ex/app/${t}`, `/mnt/sandbox/pfsmnt/${t}-app0`,
       `/mnt/sandbox/pfsmnt/${t}-app0-patch0-union`]);
     for (const t of TITLES) for (const root of APP_ROOTS) try { apps.push(fs.readFileSync(`${root}/${t}/mount.lnk`, "utf8").trim()); } catch (_) {}
     for (const root of DUMP_ROOTS) {
@@ -648,6 +655,18 @@
       peacock: ["dynamic_resources_h3.rpkg", "locale.json", "ps5_store_strings.json"].map((n) => stamp(path.join(resources, n))) });
   }
 
+  const runningGames = () => TITLES.filter((t) => sandboxes(t).some((app0) => fs.existsSync(app0)));
+  const packagesUsed = (sources) => ({ patches: sources.length - 1,
+    sources: sources.map((p) => { try { return [p, sizeOf(p)[0]]; } catch (_) { return [p, -1]; } }) });
+
+  // The package made earlier: when, its size and how many items its repository has. null when there is none.
+  function packageThere(out) {
+    try {
+      const { size, mtimeMs } = fs.statSync(out);
+      return { builtAt: new Date(mtimeMs).toISOString(), bytes: size, entries: JSON.parse(fs.readFileSync(out.replace(/\.rpkg$/, ".ids.json"), "utf8")).length };
+    } catch (_) { return null; }
+  }
+
   let lastCheck = 0, lastError = "";
   globalThis.__ps5pkg = {
     // Makes sure ps5/dynamic_resources_ps5.rpkg (relative to the data directory) matches the
@@ -664,7 +683,7 @@
       if (!chunk0) {
         // Said again whenever a game starts or stops: kyo's 1.038 ZSTD image (11-14) only got "not
         // found yet" from before the game ran, never what its folders held once it did.
-        const running = TITLES.filter((t) => fs.existsSync(`/mnt/sandbox/${t}_000/app0`));
+        const running = runningGames();
         const key = `nogame:${running.join(",")}`;
         if (lastError !== key) {
           log(`HITMAN 3 (${TITLES.join(" or ")}) game files not found yet; the package is built once they are (start the game)` +
@@ -673,20 +692,31 @@
           if (!tried.length) log("  none of the game's folders exist on this console");
         }
         lastError = key;
-        saveStatus({ state: running.length ? "game running, chunk0.rpkg not found" : "waiting for the game", running, tried, chunk0: null });
+        saveStatus({ state: running.length ? "game running, chunk0.rpkg not found" : "waiting for the game", running, tried, chunk0: null, package: packageThere(out) });
         return;
       }
       let sig;
       try { sig = signature(chunk0, resources); } catch (e) { log(`cannot read the game files: ${e.message}`); return; }
       let old = "";
       try { old = fs.readFileSync(sigPath, "utf8"); } catch (_) {}
-      if (old === sig && fs.existsSync(out)) return;
+      const fits = old === sig && fs.existsSync(out);
+      if (fits && STATUS.state === "built" && STATUS.chunk0 === chunk0) return;
+      const there = fits ? packageThere(out) : null;
+      if (there) {
+        // The package is from an earlier run. Unsaid, the status stayed at "waiting for the game" while the game used it
+        // (a report of 12-02), or there was none (11-16).
+        saveStatus({ state: "built", builder: BUILDER_VERSION, repoEntries: there.entries, ...packagesUsed(gameSources(chunk0)),
+          package: there, running: runningGames(), chunk0, tried, error: null });
+        lastError = "";
+        log(`the PS5 resource package from ${there.builtAt} fits ${chunk0} (${there.entries} entries)`);
+        return;
+      }
       const t0 = Date.now();
       try {
         log(`building the PS5 resource package from ${chunk0.replace(/\/runtime\/chunk0\.rpkg$/, "")}`);
         buildPs5Package({ chunk0, out, resources });
         fs.writeFileSync(sigPath, sig);
-        saveStatus({ state: "built", chunk0, tried, error: null });
+        saveStatus({ state: "built", package: packageThere(out), running: runningGames(), chunk0, tried, error: null });
         lastError = "";
         log(`done in ${Date.now() - t0} ms`);
       } catch (e) {

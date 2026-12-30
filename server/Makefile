@@ -134,7 +134,11 @@ $(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/kraken.h src/
 diagtest: $(HOST)
 	python3 -I test/diag_test.py $(HOST)
 
-test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest diagtest
+# The resource package's status and where a running game is found, on a stand-in console.
+ps5pkgtest: $(QJS_HOST)
+	python3 -I ../tests/ps5pkg_status.py
+
+test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest diagtest ps5pkgtest
 	python3 -I test/flow_test.py $(HOST)
 	python3 -I test/proxy_test.py $(HOST)
 	python3 -I ../tests/ps5_peacock_e2e.py
@@ -145,4 +149,4 @@ test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest diagtest
 clean:
 	rm -rf build $(ELF)
 
-.PHONY: all host test stubtest patchtest findtest krakentest diagtest clean
+.PHONY: all host test stubtest patchtest findtest krakentest diagtest ps5pkgtest clean
