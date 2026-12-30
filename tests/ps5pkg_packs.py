@@ -276,14 +276,16 @@ def kraken_folder(pkg, game, dst, decode):
 
 
 def mixed_data():
-    """Text, waves, tables, zeros, noise: only made here or from this repository."""
+    """Text, waves, tables, zeros, noise: only made here or from files of this repository that don't change with our code.
+    It ends in a short block of text: which kinds of blocks come out depends on where the data is cut."""
     rnd = random.Random(47)
-    text = b"".join(open(os.path.join(ROOT, p), "rb").read() for p in ("LICENSE", "server/js/node-shim.js", "server/js/ps5pkg.js"))
+    text = b"".join(open(os.path.join(ROOT, p), "rb").read() for p in ("LICENSE", "server/third_party/quickjs/dtoa.c", "server/third_party/quickjs/libregexp.c"))
     wave = b"".join(struct.pack("<hh", int(9000 * math.sin(i / 37) + i % 5), int(7000 * math.cos(i / 91))) for i in range(70000))
     rows = b"".join(struct.pack("<IIfHBB", i, i * i & 0xffffff, i / 7, i % 700, i % 3, i % 251) for i in range(30000))
     noise = bytes(rnd.getrandbits(8) for _ in range(140000))
     few = bytes(rnd.choice(b"abcdefg ") for _ in range(200000))
-    return text + wave + rows + bytes(700000) + noise + text[:90000] + few + noise[:5000]
+    out = text + wave + rows + bytes(700000) + noise + text[:90000] + few + noise[:5000]
+    return out + bytes(-len(out) % (1 << 18)) + text[:60000]
 
 
 def write_fixture(path, blocks, b, image):
