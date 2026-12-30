@@ -172,6 +172,9 @@ how.
 [buffer](https://github.com/feross/buffer) (MIT) and Mozilla's CA certificates
 (MPL-2.0). Their licenses are in `server/third_party` and `server/js/vendor`.
 
+Games run straight from their .pkg are read with a C port of the Kraken decoder in
+[kraken-mount](https://github.com/quer3q/kraken-mount) by quer3q (GPL-3.0-or-later, `server/src/kraken.h`).
+
 ## License
 
 AGPL-3.0, see [LICENSE](LICENSE). This repository is the full source code of both payloads and the app, with

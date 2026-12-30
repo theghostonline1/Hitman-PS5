@@ -66,6 +66,14 @@ build/patcher_test: test/patcher_test.c src/patcher.c src/x86stub.h src/hs.h src
 	$(CC) -arch x86_64 -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -D__PROSPERO__=1 -Dusleep=sim_usleep \
 	  -Itest/ps5stub -Isrc $(HOST_CFLAGS) -o $@ test/patcher_test.c
 
+# The Kraken decoder (games run from their .pkg) on blocks of a real package, and on damaged ones.
+krakentest: build/kraken_test
+	./build/kraken_test test/kraken_blocks.bin
+
+build/kraken_test: test/kraken_test.c src/kraken.h
+	@mkdir -p build
+	$(CC) -O2 -g -fsanitize=undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -Isrc -o $@ test/kraken_test.c
+
 # The watchdog finds hitman-qjs under whatever name it was uploaded with.
 findtest: build/find_qjs_test
 	./build/find_qjs_test
@@ -110,7 +118,7 @@ build/qjs_files.c: tools/embed_files.py $(PEACOCK_BUNDLE)
 	  webui/dist=$(PEACOCK_DIR)/webui/dist
 build/qjs_files.S: build/qjs_files.c
 
-$(QJS_ELF): src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h src/qjs_embed.h src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c build/qjs_files.S $(QJS_LIB)
+$(QJS_ELF): src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/kraken.h src/qjs_hash.h src/qjs_embed.h src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c build/qjs_files.S $(QJS_LIB)
 	@test -n "$(PS5_SDK)" || { echo "no ps5-payload-sdk; set PS5_SDK"; exit 1; }
 	$(PS5_SDK)/bin/prospero-clang $(QJS_CFLAGS) -DHS_HAVE_CURL -DHS_HAVE_ZSTD -DHS_CA_BUNDLE -isystem $(PS5_SDK)/target/user/homebrew/include \
 	  -o $@ src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_log.c build/qjs_embed.c build/qjs_cacert.c build/qjs_files.c $(CURDIR)/build/qjs_files.S $(QJS_LIB) \
@@ -118,11 +126,11 @@ $(QJS_ELF): src/qjs_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h src/qjs_
 
 # The same backend for the Mac (tests): reads js/ and the bundle from disk.
 qjs-host: $(QJS_HOST)
-$(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/qjs_hash.h $(QJS_LIB)
+$(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/kraken.h src/qjs_hash.h $(QJS_LIB)
 	@mkdir -p build
 	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL -DHS_HAVE_ZSTD $$(curl-config --cflags) $$(pkg-config --cflags libzstd) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs) $$(pkg-config --libs libzstd)
 
-test: $(HOST) $(QJS_HOST) stubtest patchtest findtest
+test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest
 	python3 -I test/flow_test.py $(HOST)
 	python3 -I test/proxy_test.py $(HOST)
 	python3 -I ../tests/ps5_peacock_e2e.py
@@ -133,4 +141,4 @@ test: $(HOST) $(QJS_HOST) stubtest patchtest findtest
 clean:
 	rm -rf build $(ELF)
 
-.PHONY: all host test stubtest patchtest findtest clean
+.PHONY: all host test stubtest patchtest findtest krakentest clean

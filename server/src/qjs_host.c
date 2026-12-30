@@ -319,6 +319,21 @@ static JSValue host_lz4(JSContext *ctx, JSValueConst t, int argc, JSValueConst *
   return ret;
 }
 
+#include "kraken.h"
+// kraken(bytes, size, evenLen, mode): one Kraken block of a game run from its .pkg (ps5pkg.js), null when it does not
+// decode to exactly `size` bytes.
+static JSValue host_kraken(JSContext *ctx, JSValueConst t, int argc, JSValueConst *argv) {
+  uint8_t *src; size_t n;
+  uint32_t size = 0, even = 0, mode = 0;
+  if (argc < 4 || get_bytes(ctx, argv[0], &src, &n) != 0 || JS_ToUint32(ctx, &size, argv[1]) || JS_ToUint32(ctx, &even, argv[2]) ||
+      JS_ToUint32(ctx, &mode, argv[3]) || !size || size > KR_BLOCK) return JS_NULL;
+  uint8_t *out = malloc(size);
+  if (!out) return JS_ThrowOutOfMemory(ctx);
+  JSValue ret = kraken_block(src, n, even, mode, out, size) == 0 ? make_u8(ctx, out, size) : JS_NULL;
+  free(out);
+  return ret;
+}
+
 #ifdef HS_HAVE_ZSTD
 #include <zstd.h>
 // One zstd frame (a chunk of a game packed into zstd packs by ps5-dump-forge, read by ps5pkg.js).
@@ -847,6 +862,7 @@ static void install_host(JSContext *ctx) {
   FN("fstat", host_fstat, 1);
   FN("closeFd", host_close_fd, 1);
   FN("lz4", host_lz4, 2);
+  FN("kraken", host_kraken, 4);
 #ifdef HS_HAVE_ZSTD
   FN("zstd", host_zstd, 2);
 #endif

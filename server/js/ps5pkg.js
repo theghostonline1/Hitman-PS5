@@ -106,6 +106,10 @@
   // so they aren't files on disk any more: kyo's 1.038 zstd copy (11-14) was online while ps5pkg
   // never found chunk0.rpkg. They're read from the packs here. zstd layout: ampr-emu-ng
   // docs/zstd-format.md; LZ4 (AMPRPAK4): as our LZ4 engine's ampr_pack.c writes and reads it.
+  //
+  // kraken-mount and TITAN-CORE run a game straight from its .pkg: the same LZ4 index, but pack 0 is the .pkg itself,
+  // named in the game folder's kraken.image, and most chunks are the package's own Kraken blocks (kraken-mount's
+  // src/ampr_index.rs). A USA 01.017.000 was one (11-23): its chunks were taken for ones of packs that don't exist.
   const PACK_INDEXES = [["ampr_zstd.index", "zstd"], ["ampr_assets.index", "lz4"]];
   const PACKS = new Map();   // game root -> { key, pack }; key = index name, size and date
   const CHUNKS = new Map();  // decoded chunks, "<root>|<chunk>" -> Buffer, the 16 used last
@@ -151,6 +155,29 @@
     };
   }
 
+  // The .pkg a game folder runs from: the path in kraken.image, relative to the folder, or null.
+  function krakenImage(root) {
+    let rel;
+    try { rel = fs.readFileSync(`${root}/kraken.image`, "latin1").split(/[\r\n]/)[0]; } catch (_) { return null; }
+    rel = Buffer.from(rel, "latin1").toString("utf8");
+    return rel && !rel.includes("\\") && rel.split("/").every((x) => x && x !== "." && x !== "..") ? rel : null;
+  }
+
+  // Where that .pkg can be read. Its folder is mounted into the game's sandbox while the game runs, and an installed
+  // game's .pkg is where the console keeps it; size (rounded up to page) is what the index was made for.
+  function pkgFile(root, rel, size, page) {
+    const places = [`${root}/${rel}`, ...TITLES.map((t) => `/mnt/sandbox/${t}_000/app0/${rel}`),
+      ...APP_ROOTS.flatMap((r) => TITLES.map((t) => `${r}/${t}/app.pkg`))];
+    let other = "";
+    for (const p of places) {
+      const st = fs.statSync(p, { throwIfNoEntry: false });
+      if (!st || !st.isFile()) continue;
+      if (Math.ceil(st.size / page) * page === size) return p;
+      other = other || `; ${p} is another one (${st.size} bytes, ${size} expected)`;
+    }
+    throw new Error(`the game's package ${rel} isn't there yet, it is once the game runs${other}`);
+  }
+
   function readLz4Index(root, file) {
     const b = fs.readFileSync(file), name = "ampr_assets.index";
     if (b.length < 128 || b.toString("latin1", 0, 8) !== "AMPRPAK4" || b.readUInt32LE(8) !== 4 || b.readUInt32LE(12) !== 128 ||
@@ -176,11 +203,21 @@
       vols.push(`${root}/${str(b.readUInt32LE(r + 16), b.readUInt32LE(r + 20))}`);
     }
     const table = Buffer.from(b.subarray(chunksOff, chunksOff + chunks * 12));
+    const image = krakenImage(root);
+    const size0 = packs ? u64(b, packsOff + 8) : 0, page0 = packs ? b.readUInt32LE(packsOff + 28) || 1 : 1;
+    let pkg = "";
+    const pkgAt = () => (pkg && fs.existsSync(pkg) ? pkg : (pkg = pkgFile(root, image, size0, page0)));
     return {
-      root, kind: "lz4", index: name, files: map, chunks,
+      root, kind: image ? "Kraken" : "lz4", index: name, files: map, chunks,
       chunk(i) {
         const lo = table.readUInt32LE(i * 12), hi = table.readUInt32LE(i * 12 + 4), desc = table.readUInt32LE(i * 12 + 8);
-        return { file: vols[hi >>> 16], off: lo + (hi & 0xffff) * 4294967296, stored: (desc & 0xfffff) + 1, codec: (desc >>> 20) & 3 };
+        const stored = (desc & 0xfffff) + 1, codec = (desc >>> 20) & 3;
+        // A block of the .pkg: offset (40 bits), stored bytes of its first half (19), how its halves are coded (5).
+        // One that ends a file can be a whole block, cut to the file's end after decoding.
+        if (image && codec === 2)
+          return { file: pkgAt(), off: lo + (hi & 0xff) * 4294967296, stored, codec, even: (hi >>> 8) & 0x7ffff, mode: hi >>> 27, whole: (desc >>> 26) & 1 };
+        const vol = hi >>> 16;
+        return { file: image && vol === 0 ? pkgAt() : vols[vol], off: lo + (hi & 0xffff) * 4294967296, stored, codec };
       },
     };
   }
@@ -251,6 +288,11 @@
       data = stored;
     } else if (c.codec === 1) {
       data = pack.kind === "zstd" ? zstdDecompress(stored, raw) : lz4Decompress(stored, raw);
+    } else if (c.codec === 2 && pack.kind === "Kraken") {
+      if (!__host.kraken) throw new Error("this hitman-qjs can't read a game run from its .pkg");
+      const r = __host.kraken(stored, c.whole ? block : raw, c.even, c.mode);
+      if (!r) throw new Error(`${rec.path}: Kraken block ${n} does not decode (${c.stored} bytes at ${c.off}, first half ${c.even}, mode ${c.mode})`);
+      data = Buffer.from(r.buffer, r.byteOffset, raw);
     } else throw new Error(`${rec.path}: chunk ${n} has unknown codec ${c.codec}`);
     CHUNKS.set(key, data);
     if (CHUNKS.size > 16) CHUNKS.delete(CHUNKS.keys().next().value);
@@ -552,17 +594,16 @@
     let names;
     try { names = fs.readdirSync(app); } catch (e) { return `not readable (${e.code || e.message})`; }
     const pack = packAt(app);
-    const packs = pack ? `, ${pack.kind} packs (${pack.index}${pack.error ? `: ${pack.error}` : `, ${pack.files.size} packed files`})` : "";
+    const packs = pack ? `, ${pack.kind === "Kraken" ? "run from its .pkg" : `${pack.kind} packs`} (${pack.index}${pack.error ? `: ${pack.error}` : `, ${pack.files.size} packed files`})` : "";
     const rt = child(app, "runtime");
     if (!rt) return `no runtime/ (${names.slice(0, 10).join(" ") || "empty"})${packs}`;
     const p = child(rt, "chunk0.rpkg");
     if (!p) return `runtime/ has no chunk0.rpkg (${listDir(rt).slice(0, 8).join(" ")})${packs}`;
     if (!isRpkg(p)) {
-      let head;
-      try { head = readRange(p, 0, 8).toString("hex"); } catch (e) { head = e.code || e.message; }
-      return `chunk0.rpkg is not an rpkg (first bytes ${head})${packs}`;
+      try { return `chunk0.rpkg is not an rpkg (first bytes ${readRange(p, 0, 8).toString("hex")})${packs}`; }
+      catch (e) { return `chunk0.rpkg can't be read: ${e.code || e.message}${packs}`; }
     }
-    return `chunk0.rpkg found${fs.existsSync(p) ? "" : ` in the ${pack ? pack.kind : ""} packs`}`;
+    return `chunk0.rpkg found${fs.existsSync(p) ? "" : pack && pack.kind === "Kraken" ? " in the game's .pkg" : ` in the ${pack ? pack.kind : ""} packs`}`;
   }
 
   // report (optional): gets [folder, what it holds] for every candidate that exists.
