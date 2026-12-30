@@ -80,7 +80,7 @@ export function reportItems(server) {
   if (eboot?.sha256) items.push({key: 'eboot.txt', label: 'The game\'s eboot.bin', icon: 'disc', bytes: eboot.size,
     fetch: async () => ebootText(status)});
   items.push(
-    {key: 'game-files.txt', label: 'Game files', icon: 'disc', fetch: async () => gameFiles(title)},
+    {key: 'game-files.txt', label: 'Game files', icon: 'disc', fetch: async () => gameFiles(title, status)},
     {key: 'payloads.txt', label: 'Payload Manager', icon: 'server', fetch: async () => payloadsText()},
     {key: 'app.log', label: 'This app\'s log', icon: 'phone', fetch: async () => appLog()},
   );
@@ -88,10 +88,12 @@ export function reportItems(server) {
 }
 
 /** The game's param.json and mount.lnk as the console has them (G6-G8: region, version, folder). */
-function gameFiles(title) {
+function gameFiles(title, status) {
   const out = [];
-  for (const path of [`/mnt/sandbox/${title}_000/app0/sce_sys/param.json`, `/system_ex/app/${title}/sce_sys/param.json`,
-    `/user/app/${title}/mount.lnk`]) {
+  // The server knows which sandbox the game runs in: _000, or _001 and up when that one is still taken.
+  const seen = status?.game?.title === title && status.game.info?.param;
+  for (const path of new Set([seen && seen[0] === '/' ? seen : `/mnt/sandbox/${title}_000/app0/sce_sys/param.json`,
+    `/system_ex/app/${title}/sce_sys/param.json`, `/user/app/${title}/mount.lnk`])) {
     const text = readText(path, 32 * 1024);
     if (text != null) out.push(`== ${path}\n${text.trim()}`);
   }

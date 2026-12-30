@@ -488,13 +488,38 @@ static json_t *where(const char *console_path) {
   return o;
 }
 
-static json_t *param_json(const char *title, char *found, size_t found_n) {
-  const char *const SRC[] = {"/mnt/sandbox/%s_000/app0/sce_sys/param.json", "/system_ex/app/%s/sce_sys/param.json",
+// A running game's files as it sees them: /mnt/sandbox/<title>_000/app0, or _001 and up when the number before is
+// still taken (a report of 11-16 had _001, and no version, param.json or eboot). The lowest number whose app0 has an
+// eboot.bin, else the lowest with an app0, else _000.
+static const char *sandbox_app0(const char *title, char *out, size_t n) {
+  char cp[300], p[700];
+  int with_eboot = -1, with_app0 = -1;
+  size_t len = strlen(title);
+  DIR *d = opendir(diag_path("/mnt/sandbox", p, sizeof(p)));
+  for (struct dirent *e; d && (e = readdir(d));) {
+    const char *num = e->d_name + len;
+    if (strlen(e->d_name) != len + 4 || strncmp(e->d_name, title, len) || num[0] != '_' || strspn(num + 1, "0123456789") != 3) continue;
+    int i = atoi(num + 1);
+    struct stat st;
+    snprintf(cp, sizeof(cp), "/mnt/sandbox/%s_%03d/app0", title, i);
+    if (stat(diag_path(cp, p, sizeof(p)), &st) || !S_ISDIR(st.st_mode)) continue;
+    if (with_app0 < 0 || i < with_app0) with_app0 = i;
+    snprintf(cp, sizeof(cp), "/mnt/sandbox/%s_%03d/app0/eboot.bin", title, i);
+    if (!stat(diag_path(cp, p, sizeof(p)), &st) && (with_eboot < 0 || i < with_eboot)) with_eboot = i;
+  }
+  if (d) closedir(d);
+  snprintf(out, n, "/mnt/sandbox/%s_%03d/app0", title, with_eboot >= 0 ? with_eboot : with_app0 >= 0 ? with_app0 : 0);
+  return out;
+}
+
+static json_t *param_json(const char *title, const char *app0, char *found, size_t found_n) {
+  const char *const SRC[] = {NULL, "/system_ex/app/%s/sce_sys/param.json",
                              "/mnt/sandbox/pfsmnt/%s-app0/sce_sys/param.json", "/user/app/%s/sce_sys/param.json",
                              "/mnt/ext1/user/app/%s/sce_sys/param.json"};
   for (size_t i = 0; i < sizeof(SRC) / sizeof(SRC[0]); i++) {
     char cp[300], p[700];
-    snprintf(cp, sizeof(cp), SRC[i], title);
+    if (SRC[i]) snprintf(cp, sizeof(cp), SRC[i], title);
+    else snprintf(cp, sizeof(cp), "%s/sce_sys/param.json", app0);
     json_error_t err;
     json_t *j = json_load_file(diag_path(cp, p, sizeof(p)), 0, &err);
     if (j) { snprintf(found, found_n, "%s", cp); return j; }
@@ -514,8 +539,9 @@ static void eboot_magic(const char *path, char out[9]);
 
 static json_t *game_info(const char *title) {
   json_t *o = json_object();
-  char from[300] = "", cp[300], p[700];
-  json_t *param = param_json(title, from, sizeof(from));
+  char from[300] = "", app0[200], cp[300], p[700];
+  sandbox_app0(title, app0, sizeof(app0));
+  json_t *param = param_json(title, app0, from, sizeof(from));
   if (param) {
     const char *cid = json_string_value(json_object_get(param, "contentId"));
     json_object_set_new(o, "param", json_string(from));
@@ -529,7 +555,8 @@ static json_t *game_info(const char *title) {
     json_object_set_new(o, "param", json_string("not found"));
   }
   json_t *paths = json_object();
-  const char *const MOUNTS[][2] = {{"app0", "/mnt/sandbox/%s_000/app0"}, {"app", "/mnt/sandbox/pfsmnt/%s-app0"},
+  json_object_set_new(paths, "app0", where(app0));
+  const char *const MOUNTS[][2] = {{"app", "/mnt/sandbox/pfsmnt/%s-app0"},
                                    {"patch", "/mnt/sandbox/pfsmnt/%s-patch0"}, {"union", "/mnt/sandbox/pfsmnt/%s-app0-patch0-union"},
                                    {"system_ex", "/system_ex/app/%s"}, {"app_pkg", "/user/app/%s/app.pkg"},
                                    {"patch_pkg", "/user/patch/%s/patch.pkg"}, {"m2_app_pkg", "/mnt/ext1/user/app/%s/app.pkg"},
@@ -566,8 +593,7 @@ static json_t *game_info(const char *title) {
   }
   json_object_set_new(o, "kind", json_string(kind));
   // What the game's folder holds at the top, and the eboot it runs.
-  snprintf(cp, sizeof(cp), "/mnt/sandbox/%s_000/app0", title);
-  DIR *d = opendir(diag_path(cp, p, sizeof(p)));
+  DIR *d = opendir(diag_path(app0, p, sizeof(p)));
   if (d) {
     json_t *names = json_array();
     for (struct dirent *e; (e = readdir(d)) && json_array_size(names) < 48;)
@@ -575,7 +601,7 @@ static json_t *game_info(const char *title) {
     closedir(d);
     json_object_set_new(o, "app0", names);
   }
-  snprintf(cp, sizeof(cp), "/mnt/sandbox/%s_000/app0/eboot.bin", title);
+  snprintf(cp, sizeof(cp), "%s/eboot.bin", app0);
   char sha[65];
   long long size = 0;
   if (sha256_file(diag_path(cp, p, sizeof(p)), sha, &size)) {
@@ -937,9 +963,9 @@ static void eboot_magic(const char *path, char out[9]) {
 // Where the game's eboot.bin can be read: in its sandbox while it runs, else in the dump folder ShadowMount
 // names in mount.lnk. Returns the (console) path or NULL.
 static const char *eboot_file(const char *title, char *out, size_t n) {
-  char cp[600], p[700];
+  char app0[200], cp[600], p[700];
   struct stat st;
-  snprintf(cp, sizeof(cp), "/mnt/sandbox/%s_000/app0/eboot.bin", title);
+  snprintf(cp, sizeof(cp), "%s/eboot.bin", sandbox_app0(title, app0, sizeof(app0)));
   if (!stat(diag_path(cp, p, sizeof(p)), &st) && S_ISREG(st.st_mode)) { snprintf(out, n, "%s", cp); return out; }
   snprintf(cp, sizeof(cp), "/user/app/%s/mount.lnk", title);
   size_t len = 0;

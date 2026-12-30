@@ -4,10 +4,12 @@
   - /__eboot: the game's eboot.bin in parts, the end of the file, a title that isn't there, no path outside the game
   - a crash, then a start that works (a report of 2026-12-02): the report made after it still carries the crash record,
     also when the server was started again in between. The app's own report.js does the collecting.
+  - a game in /mnt/sandbox/<title>_001 (a report of 2026-11-16): its version, files and eboot are found there
 
 usage: python3 -I test/diag_test.py build/hitman-server-host
 """
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -65,9 +67,9 @@ def main(binary):
         c.close()
         return r.status, base64.b64decode(body, validate=True) if r.status == 200 else body, size
 
-    def game(pid):
+    def game(pid, title=GAME):
         if pid:
-            put(root, "/sim/game.json", json.dumps({"title": GAME, "pid": pid, "phases": [f"patching pid {pid}"]}))
+            put(root, "/sim/game.json", json.dumps({"title": title, "pid": pid, "phases": [f"patching pid {pid}"]}))
         else:
             os.unlink(root + "/sim/game.json")
 
@@ -133,6 +135,23 @@ def main(binary):
         s = srv.request("GET", "/__status")[1]
         check(s["game"] is None and s["lastCrash"]["file"] == record, "it is still named after the server was started again")
         check("signal: 10 (SIGBUS)" in report()["logs"].get("crash.txt", ""), "and still in the report")
+
+        print("a game that runs in _001")
+        param = json.dumps({"contentId": f"UP0082-{OTHER}_00-HITMAN3000000000", "contentVersion": "01.017.000", "titleId": OTHER})
+        os.makedirs(f"{root}/mnt/sandbox/{OTHER}_000/app0")   # left over, nothing in it
+        for name in (f"{OTHER}_01", f"{OTHER}_0001", f"{OTHER}_abc", f"{OTHER}-001"):
+            put(root, f"/mnt/sandbox/{name}/app0/eboot.bin", b"not a sandbox of the game")
+        right = f"/mnt/sandbox/{OTHER}_001/app0"
+        put(root, right + "/eboot.bin", eboot[::-1])
+        put(root, right + "/sce_sys/param.json", param)
+        put(root, f"/mnt/sandbox/{OTHER}_002/app0/eboot.bin", b"a later one")
+        game(185, OTHER)
+        info = status(lambda s: s["game"] and s["game"]["title"] == OTHER and s["game"].get("info"), "the game's files are read")["game"]["info"]
+        check(info["param"] == right + "/sce_sys/param.json" and info["contentVersion"] == "01.017.000" and info["region"] == "US", "its version and region")
+        check((info["paths"]["app0"] or {}).get("path") == right and sorted(info["app0"]) == ["eboot.bin", "sce_sys"], "its folder and what is in it")
+        check(info["eboot"].get("path") == right + "/eboot.bin" and info["eboot"].get("sha256") == hashlib.sha256(eboot[::-1]).hexdigest(), "its eboot")
+        check(part(OTHER, bytes=64)[1] == eboot[::-1][:64], "/__eboot reads that one, before the folder in mount.lnk")
+        check(right in report()["logs"]["game-files.txt"] and "01.017.000" in report()["logs"]["game-files.txt"], "and the report has its param.json")
 
         put(data, f"/crashes/{ODD}-20990101-010203.txt", "a newer one of another title\n")
         put(data, "/crashes/zzzz.txt", "not a record")
