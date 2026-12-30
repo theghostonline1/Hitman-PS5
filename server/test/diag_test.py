@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""What the server tells the console app (src/diag.c), against a stand-in console under $DIAG_ROOT.
+
+  - /__eboot: the game's eboot.bin in parts, the end of the file, a title that isn't there, no path outside the game
+  - a crash, then a start that works (a report of 2026-12-02): the report made after it still carries the crash record,
+    also when the server was started again in between. The app's own report.js does the collecting.
+
+usage: python3 -I test/diag_test.py build/hitman-server-host
+"""
+import base64
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import flow_test
+from flow_test import Server, check, free_port
+
+NODE = os.environ.get("NODE") or shutil.which("node") or "/opt/homebrew/bin/node"
+GAME, OTHER, ODD = "PPSA16387", "PPSA16388", "PPSA02124"
+PART_MAX = 768 * 1024
+
+
+def put(root, path, data):
+    p = root + path
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".new", "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
+    os.replace(p + ".new", p)
+
+
+def kernel_block(pid):
+    return (f"# A user thread receives a fatal signal\n#\n# signal: 10 (SIGBUS)\n# thread ID: 100200\n# proc ID: {pid}\n"
+            f"# proc name: eboot.bin\n#\n# registers:\n# rip: 0000000002964470\n"
+            f"<118>[SceSysCore] App Crash : PID=0x{pid:x}, title={GAME}\n")
+
+
+def main(binary):
+    root = tempfile.mkdtemp(prefix="hitman-diag-root-")
+    data = tempfile.mkdtemp(prefix="hitman-diag-data-")
+    os.environ["DIAG_ROOT"] = root
+    app0 = f"/mnt/sandbox/{GAME}_000/app0"
+    eboot, moved = os.urandom(2_000_003), os.urandom(5000)
+    put(root, app0 + "/eboot.bin", eboot)
+    put(root, app0 + "/sce_sys/param.json", json.dumps({"contentId": f"EP0082-{GAME}_00-HITMAN3000000000", "contentVersion": "01.041.000", "titleId": GAME}))
+    put(root, f"/user/app/{OTHER}/mount.lnk", "/data/homebrew/HITMAN USA\n")
+    put(root, "/data/homebrew/HITMAN USA/eboot.bin", moved)
+    put(root, f"/user/app/{ODD}/mount.lnk", "/data/homebrew/../../secret\n")
+    put(root, "/secret/eboot.bin", b"not the game's")
+    put(root, "/msgbuf.txt", "")
+    srv = Server(binary, data, free_port())
+
+    def part(title, **q):
+        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+        c.request("GET", f"/__eboot?title={title}" + "".join(f"&{k}={v}" for k, v in q.items()))
+        r = c.getresponse()
+        body, size = r.read(), r.getheader("X-File-Size")
+        c.close()
+        return r.status, base64.b64decode(body, validate=True) if r.status == 200 else body, size
+
+    def game(pid):
+        if pid:
+            put(root, "/sim/game.json", json.dumps({"title": GAME, "pid": pid, "phases": [f"patching pid {pid}"]}))
+        else:
+            os.unlink(root + "/sim/game.json")
+
+    def status(cond, what):
+        end = time.time() + 8
+        while time.time() < end:
+            s = srv.request("GET", "/__status")[1]
+            if cond(s):
+                return s
+            time.sleep(0.1)
+        raise AssertionError(f"never: {what}; game {s.get('game')}, lastCrash {s.get('lastCrash')}")
+
+    def report():
+        r = subprocess.run([NODE, os.path.join(HERE, "report_test.mjs"), str(srv.port)], capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise AssertionError(r.stderr[-1500:])
+        return json.loads(r.stdout)
+
+    try:
+        srv.start()
+        print("the game's eboot.bin")
+        got, answers = b"", []
+        while len(got) < len(eboot):
+            st, b, size = part(GAME, offset=len(got))
+            answers.append((st, size, len(b)))
+            if st != 200 or not b:
+                break
+            got += b
+        check(got == eboot, "read in parts, byte for byte")
+        check([a[2] for a in answers] == [PART_MAX, PART_MAX, len(eboot) - 2 * PART_MAX] and {a[:2] for a in answers} == {(200, str(len(eboot)))},
+              "768 KiB a part at most, each with the file's size")
+        check(all(part(GAME, offset=o, bytes=n)[:2] == (200, eboot[o:o + n]) for o, n in ((0, 1), (1, 2), (7, 3), (786431, 4))), "small parts at odd offsets")
+        check(part(GAME, offset=len(eboot) - 5, bytes=100)[1] == eboot[-5:], "a part past the end stops at the end")
+        check(part(GAME, offset=len(eboot))[:2] == (200, b""), "nothing at the end")
+        check(part(GAME, offset=len(eboot) + 1)[0] == 416 and part(GAME, offset=-1)[0] == 416, "an offset outside the file is refused")
+        check(len(part(GAME, bytes=1 << 40)[1]) == PART_MAX and len(part(GAME, bytes=-3)[1]) == PART_MAX, "an odd size gives a normal part")
+        check(part(OTHER)[1] == moved, "a game that isn't running is read from the folder in its mount.lnk")
+        check(part(ODD)[0] == 404, "a mount.lnk that leads out of its folder is not followed")
+        check(part("PPSA99999")[0] == 404, "a title that isn't there")
+        check({part(t)[0] for t in ("", "../secret", "ppsa16387", "PPSA16387_000", "PPSA1638%2F", "..%2F..%2Fsecret")} == {400}, "only a title id is taken")
+        check(srv.request("GET", "/__file?name=../secret/eboot.bin")[0] == 400, "no file outside the data folder either")
+
+        print("a crash, then a start that works")
+        check(srv.request("GET", "/__status")[1].get("lastCrash", 0) is None, "no crash yet: none is named")
+        check("crash.txt" not in report()["items"], "and the report has no crash record")
+        game(183)
+        status(lambda s: s["game"] and s["game"]["running"], "the game runs")
+        put(root, "/msgbuf.txt", kernel_block(183))
+        game(None)
+        s = status(lambda s: s["game"]["crashed"], "the crash is seen")
+        record = s["game"]["crashFile"]
+        check(record.startswith(f"crashes/{GAME}-") and s["lastCrash"]["file"] == record and s["lastCrash"]["title"] == GAME, "the crash record is named")
+        check(abs(time.time() - time.mktime(time.strptime(s["lastCrash"]["at"], "%Y-%m-%dT%H:%M:%SZ")) + time.timezone) < 30, "with its time")
+        game(184)
+        s = status(lambda s: s["game"]["pid"] == 184 and s["game"]["running"], "the second start runs")
+        check(s["game"]["crashFile"] == "" and not s["game"]["crashed"], "the second start has no crash of its own")
+        rep = report()
+        check("signal: 10 (SIGBUS)" in rep["logs"].get("crash.txt", "") and "pid 183" in rep["logs"]["crash.txt"], "the report made then carries the first one's record")
+        check("crashed; the kernel's lines are in " + record in rep["logs"]["server.log"], "and the log names it")
+        srv.stop()
+        os.unlink(root + "/sim/game.json")
+        srv.start()
+        s = srv.request("GET", "/__status")[1]
+        check(s["game"] is None and s["lastCrash"]["file"] == record, "it is still named after the server was started again")
+        check("signal: 10 (SIGBUS)" in report()["logs"].get("crash.txt", ""), "and still in the report")
+
+        put(data, f"/crashes/{ODD}-20990101-010203.txt", "a newer one of another title\n")
+        put(data, "/crashes/zzzz.txt", "not a record")
+        put(data, "/crashes/PPSA16387-20990101-010204.txt.new.tmp", "not a record")
+        last = srv.request("GET", "/__status")[1]["lastCrash"]
+        check(last == {"file": f"crashes/{ODD}-20990101-010203.txt", "title": ODD, "at": "2099-01-01T01:02:03Z"}, "the newest counts, whatever its title")
+    finally:
+        srv.stop()
+    shutil.rmtree(root)
+    shutil.rmtree(data)
+    print(f"\n{flow_test.passed} checks passed")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

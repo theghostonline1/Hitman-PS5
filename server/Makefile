@@ -130,7 +130,11 @@ $(QJS_HOST): src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c src/kraken.h src/
 	@mkdir -p build
 	$(CC) $(QJS_CFLAGS) -DQJS_HOST_STANDALONE -DHS_HAVE_CURL -DHS_HAVE_ZSTD $$(curl-config --cflags) $$(pkg-config --cflags libzstd) -o $@ src/qjs_test_main.c src/qjs_diag.c src/qjs_host.c $(QJS_LIB) -lm -lpthread $$(curl-config --libs) $$(pkg-config --libs libzstd)
 
-test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest
+# What the server tells the app for its screens and a report: /__eboot, crash records. Needs node.
+diagtest: $(HOST)
+	python3 -I test/diag_test.py $(HOST)
+
+test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest diagtest
 	python3 -I test/flow_test.py $(HOST)
 	python3 -I test/proxy_test.py $(HOST)
 	python3 -I ../tests/ps5_peacock_e2e.py
@@ -141,4 +145,4 @@ test: $(HOST) $(QJS_HOST) stubtest patchtest findtest krakentest
 clean:
 	rm -rf build $(ELF)
 
-.PHONY: all host test stubtest patchtest findtest krakentest clean
+.PHONY: all host test stubtest patchtest findtest krakentest diagtest clean

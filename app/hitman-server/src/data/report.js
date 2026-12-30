@@ -55,7 +55,8 @@ export function ebootText(status) {
  * bytes, when set, is what the item weighs on its way (the eboot.bin, sent after the report). */
 export function reportItems(server) {
   const status = server.status || server.lastStatus;
-  const crash = status?.game?.crashFile;
+  // The last start's record, else the newest one the server keeps: a start that worked may have followed the crash.
+  const crash = status?.game?.crashFile || status?.lastCrash?.file;
   const title = reportGame(status).title;
   const items = [
     {key: 'status.json', label: 'Server status', icon: 'stats', fixed: true,

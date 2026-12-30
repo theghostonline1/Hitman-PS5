@@ -628,6 +628,28 @@ static void prune_crashes(const char *dir) {
   }
 }
 
+// The newest record in <data>/crashes/, from this run of the server or an earlier one: {file, title, at}, or null.
+// A crash is often followed by a start that works, and the report made then still has to carry it: game.crashFile
+// is about the last start only (a report of 12-02 had the crash in its log, and no record).
+static json_t *last_crash(void) {
+  char dir[600], best[96] = "";
+  snprintf(dir, sizeof(dir), "%s/crashes", g_data);
+  DIR *d = opendir(dir);
+  if (!d) return json_null();
+  for (struct dirent *e; (e = readdir(d));) {
+    size_t n = strlen(e->d_name);   // <title>-<YYYYmmdd-HHMMSS>.txt
+    if (n == 29 && e->d_name[9] == '-' && !strcmp(e->d_name + 25, ".txt") && strcmp(e->d_name + 10, best[0] ? best + 10 : "") > 0)
+      snprintf(best, sizeof(best), "%s", e->d_name);
+  }
+  closedir(d);
+  if (!best[0]) return json_null();
+  const char *w = best + 10;
+  char file[120], at[32];
+  snprintf(file, sizeof(file), "crashes/%s", best);
+  snprintf(at, sizeof(at), "%.4s-%.2s-%.2sT%.2s:%.2s:%.2sZ", w, w + 4, w + 6, w + 9, w + 11, w + 13);
+  return json_pack("{s:s, s:s%, s:s}", "file", file, "title", best, (size_t)9, "at", at);
+}
+
 // The game is gone: what the kernel said about it, kept in <data>/crashes/ when it crashed.
 static void game_gone(pid_t pid, const char *title) {
   size_t size = 0;
@@ -1064,6 +1086,7 @@ static json_t *status_json(void) {
   json_object_set_new(o, "titles", json_string(g_titles));
   json_object_set_new(o, "installed", installed_titles());
   json_object_set_new(o, "loader", loader_lines());
+  json_object_set_new(o, "lastCrash", last_crash());
 
   pthread_mutex_lock(&g_dl);
   json_object_set_new(o, "payloads", g_payloads ? json_deep_copy(g_payloads) : json_array());
