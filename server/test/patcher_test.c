@@ -8,6 +8,13 @@
 //   0xc82c08   online state 6 (PREAUTHENTICATE): not 2 -> it opens Sony's sign-in window and waits there,
 //              without a request; 2 -> online id, account id, PSN auth code, then the first request (state 7)
 // The times are those of the report where a USA 01.017.000 stayed on "connecting" (0.5.2, 2026-11-19).
+//
+// The linker is the kernel's. For every library it opens the game's read-only data, writes the slots that library
+// binds and closes it again. When the page is closed under it, its write fails and it ends the process; two
+// reports of 0.5.2 crashed at the start, and the kernel log of one (USA, 2026-11-23) has these lines:
+//   [rtld] <212> ERROR reloc_jmpslot:6569: copyout() failed. where=0x2964470
+//   [rtld] <212> ERROR relocate_one_object:4543: C: relocation error #2 (eboot.bin)
+//   # exception: 0xa0020104 (PRX_PROCESS_STARTUP_FAILURE)
 #include <assert.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -44,6 +51,8 @@ typedef struct {
   bool        real_works;        // the console's own account functions answer (activated account)
   bool        no_route;          // the first request never arrives
   bool        users_elsewhere;   // the user object isn't where 01.017.000 has it
+  int64_t     libs_until;        // the start loads one library after another until then (0: until just before init)
+  int64_t     game_libs[4];      // libraries the game loads itself later on
   // expected
   bool        connects;
   const char *log, *not_log, *warn;  // text the log must have, must not have, and the app's warning
@@ -57,6 +66,10 @@ static jmp_buf  g_done;
 static int      g_step;
 static unsigned g_requests;
 static int      g_got_writes_linking;
+static int      g_writes_early;   // writes to the read-only data before the linker had been quiet, game still starting
+static int64_t  g_linker_at;      // the linker's last step
+static int      g_prot = PROT_READ;  // the protection of the game's read-only data (strings, import slots), one map entry
+static char     g_death[160];
 static bool     g_signed_in_unknown_place;
 static char     g_all_log[1 << 17], g_all_warn[4096];
 static bool     g_verbose;
@@ -96,6 +109,40 @@ static int call_np(int i, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
 // ---------------------------------------------------------------- the game
 static void bind_slots(int from, int to) {
   for (int i = from; i < to; i++) { intptr_t v = (intptr_t)REAL[i]; memcpy(at(B->got[i]), &v, sizeof(v)); }
+}
+// One library: open, a write every 0.25 ms, close. "at" is where in the page the slots it binds are.
+#define LIB_US 2000LL
+#define LIB_STEPS (LIB_US / 250)
+static intptr_t import_page(void) { return B->got[0] & ~(intptr_t)(PAGE - 1); }
+static void link_step(int lib, int step, int64_t t) {
+  g_linker_at = g_t0 + t;
+  if (step == 0) { g_prot = PROT_READ | PROT_WRITE; return; }
+  if (step == LIB_STEPS) { g_prot = PROT_READ; return; }
+  intptr_t slot = import_page() + 0x20 + 8 * ((lib * 7 + step) % 160);
+  if (!(g_prot & PROT_WRITE)) {
+    snprintf(g_death, sizeof(g_death), "reloc_jmpslot: copyout() failed. where=0x%lx, %.2f ms after the start", (long)(BASE + slot), (double)t / 1e3);
+    longjmp(g_done, 2);
+  }
+  uint64_t v = 0x800000000ULL + (uint64_t)lib * 0x10000 + (uint64_t)step;
+  memcpy(at(slot), &v, sizeof(v));
+}
+static int64_t g_phase;  // shifts the linker against the patcher (the sweep in main)
+static int lib_start(int lib, int64_t *start) {  // 0 when there is no such library
+  int64_t until = S->libs_until ? S->libs_until : S->init - 5 * MS;
+  int     n = (int)(until / (3 * MS));
+  if (lib < n) { *start = lib * 3 * MS + g_phase; return 1; }
+  lib -= n;
+  for (int i = 0; i < 4; i++)
+    if (S->game_libs[i] && lib-- == 0) { *start = S->game_libs[i] + g_phase; return 1; }
+  return 0;
+}
+static void link_to(int64_t t) {
+  static int lib, step;
+  int64_t start;
+  while (lib_start(lib, &start) && start + step * 250 <= t) {
+    link_step(lib, step, start + step * 250);
+    if (++step > LIB_STEPS) { step = 0; lib++; }
+  }
 }
 static int64_t linked(void) { return S->auth > S->bind ? S->auth : S->bind; }  // the linker is done with the page
 
@@ -147,6 +194,7 @@ static void frame(int64_t t) {
 static void run_to(int64_t now) {
   static int64_t next_frame;
   int64_t t = now - g_t0;
+  link_to(t);
   if (g_step == 0 && t >= S->bind) { bind_slots(0, S->auth ? 10 : 14); g_step++; }
   if (g_step == 1 && t >= S->init) {
     strcpy(at(B->domain_var), at(B->domain_def));
@@ -182,6 +230,10 @@ int sysctl(int *name, unsigned n, void *old, size_t *len, const void *nw, size_t
 }
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info) { (void)pid; snprintf(info->title_id, 10, "%s", S->title); return 0; }
 
+// The strings and the import slots: the pages between the code and the variables.
+static bool read_only(intptr_t va) {
+  return va >= ((B->stub_area + PAGE) & ~(intptr_t)(PAGE - 1)) && va < ((B->ent_table + PAGE) & ~(intptr_t)(PAGE - 1));
+}
 static bool inside(intptr_t a, size_t n) { return a >= BASE && a + (intptr_t)n <= BASE + B->span; }
 int mdbg_copyout(pid_t pid, intptr_t a, void *buf, size_t n) {
   (void)pid;
@@ -192,16 +244,31 @@ int mdbg_copyout(pid_t pid, intptr_t a, void *buf, size_t n) {
 int mdbg_copyin(pid_t pid, const void *buf, intptr_t a, size_t n) {
   (void)pid;
   if (!inside(a, n)) return -1;
+  pass(300);
+  if (read_only(a - BASE)) {
+    if (!(g_prot & PROT_WRITE)) return -1;
+    if (rd32(B->online_state) == 0 && g_now - g_linker_at < 90 * MS) g_writes_early++;
+  }
   for (int i = 0; i < NHOOKS; i++)
     if (a - BASE == B->got[i] && g_now - g_t0 < linked()) g_got_writes_linking++;
   memcpy(at(a - BASE), buf, n);
-  pass(1500);  // about what a write takes on the console
+  pass(300);  // with the calls around it about the 1.5 ms a write takes on the console
   return 0;
 }
 int kernel_proc_copyout(pid_t p, intptr_t a, void *b, size_t n) { return mdbg_copyout(p, a, b, n); }
 int kernel_proc_copyin(pid_t p, const void *b, intptr_t a, size_t n) { return mdbg_copyin(p, b, a, n); }
-int kernel_get_vmem_protection(pid_t p, intptr_t a, size_t n) { (void)p; (void)a; (void)n; return PROT_READ; }
-int kernel_mprotect(pid_t p, intptr_t a, size_t n, int prot) { (void)p; (void)a; (void)n; (void)prot; return 0; }
+// Both walk the kernel's list of mappings from outside, without its lock: anything can happen in between.
+int kernel_get_vmem_protection(pid_t p, intptr_t a, size_t n) {
+  (void)p; (void)n;
+  pass(200);
+  return read_only(a - BASE) ? g_prot : PROT_READ | PROT_WRITE;
+}
+int kernel_mprotect(pid_t p, intptr_t a, size_t n, int prot) {
+  (void)p; (void)n;
+  pass(200);
+  if (read_only(a - BASE)) g_prot = prot;
+  return 0;
+}
 intptr_t kernel_dynlib_mapbase_addr(pid_t p, uint32_t h) { (void)p; (void)h; return BASE; }
 int kernel_dynlib_handle(pid_t p, const char *n, uint32_t *h) {
   (void)p; (void)n;
@@ -254,6 +321,7 @@ unsigned http_game_requests(void) { return g_requests; }
 #define USA "PPSA16388", "01.017.000 USA"
 #define EU17 "PPSA16387", "01.017.000"
 #define EU41 "PPSA16387", "01.041.000"
+#define EU41B "PPSA16387", "01.041.000 backport"
 #define TIMES 467 * MS, 750 * MS, 1200 * MS, 1650 * MS, 21700 * MS, 45000 * MS  // init .. end, as in the report
 
 static const scene_t SCENES[] = {
@@ -279,7 +347,18 @@ static const scene_t SCENES[] = {
      .log = "not bound yet", .not_log = "signed out"},
     {"the first request never arrives: the log says so", USA, 0, 380 * MS, 300 * MS, TIMES, .no_route = true, .connects = false,
      .log = "asked this server for nothing", .warn = "online state 7"},
+    // The two crash reports. The first is the USA start that died, with the times of the start before it, which didn't.
+    {"USA start that crashed: seen at once, libraries still loading", USA, 0, 60 * MS, 150 * MS, 195 * MS, 520 * MS, 800 * MS,
+     1050 * MS, 21700 * MS, 45000 * MS, .auth = 160 * MS, .connects = true, .not_log = "signed out"},
+    {"01.041.000 backport that crashed: every slot bound, more libraries to come", EU41B, 250 * MS, 5 * MS, 240 * MS, 700 * MS,
+     1900 * MS, 3000 * MS, 4900 * MS, 21700 * MS, 45000 * MS, .libs_until = 760 * MS, .users_elsewhere = true, .connects = true,
+     .not_log = "not bound yet"},
+    {"the console's own account, and libraries the game loads after its static init", EU41, 0, 5 * MS, 300 * MS, TIMES,
+     .auth = 600 * MS, .game_libs = {520 * MS, 560 * MS, 598 * MS, 700 * MS}, .real_works = true, .users_elsewhere = true, .connects = true},
+    {"one library after another up to the login: the stubs still go in before it", USA, 0, 5 * MS, 300 * MS, TIMES, .libs_until = 1300 * MS,
+     .connects = true, .not_log = "signed out"},
 };
+#define SWEPT 4  // the last ones are played with the linker shifted in small steps against the patcher
 
 static int play(const scene_t *s) {
   S = s;
@@ -298,6 +377,7 @@ static int play(const scene_t *s) {
   g_cfg.psn_bypass = true;
   g_now = 1000000 * 1000000LL;
   g_t0 = g_now;
+  g_linker_at = g_t0;
   if (!setjmp(g_done)) {
     while (g_now - g_t0 < s->seen) pass(1 * MS);
     patcher_main(NULL);
@@ -305,6 +385,8 @@ static int play(const scene_t *s) {
   int state = rd32(B->online_state), bad = 0;
   bool connected = g_requests > 0 && state >= 38;
 #define FAIL(...) do { printf("    " __VA_ARGS__); printf("\n"); bad++; } while (0)
+  if (g_death[0]) { FAIL("the linker ended the game: %s", g_death); return 2; }
+  if (g_writes_early) FAIL("%d writes to the read-only data before the linker had been quiet", g_writes_early);
   if (connected != s->connects)
     FAIL("%s: online state %d, %u requests, sign-in window %s", connected ? "connected" : "did not connect", state, g_requests,
          *(uint8_t *)at(SIGNIN_OPEN) ? "open" : "not open");
@@ -316,17 +398,47 @@ static int play(const scene_t *s) {
   return bad;
 }
 
+// The patcher keeps its state in statics: every start gets a fresh process.
+static pid_t run(size_t i, int64_t phase, bool quiet) {
+  fflush(stdout);
+  pid_t p = fork();
+  if (!p) {
+    g_phase = phase;
+    if (quiet && !freopen("/dev/null", "w", stdout)) _exit(4);
+    int bad = play(&SCENES[i]);
+    printf("%s %zu %s\n", bad ? "FAIL" : "ok  ", i + 1, SCENES[i].name);
+    fflush(stdout);
+    _exit(bad > 2 ? 1 : bad);
+  }
+  return p;
+}
+
+static int result(size_t i, pid_t p) {  // 0 fine, 1 failed, 2 the linker ended the game
+  int st = 0;
+  waitpid(p, &st, 0);
+  if (WIFEXITED(st)) return WEXITSTATUS(st);
+  printf("FAIL %zu %s: signal %d\n", i + 1, SCENES[i].name, WTERMSIG(st));
+  return 1;
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1;
-  int failed = 0;
-  for (size_t i = 0; i < sizeof(SCENES) / sizeof(SCENES[0]); i++) {
+  int    failed = 0;
+  size_t n = sizeof(SCENES) / sizeof(SCENES[0]);
+  for (size_t i = 0; i < n; i++) {
     if (argc > 1 && atoi(argv[1]) != (int)i + 1 && strcmp(argv[1], "-v")) continue;
-    fflush(stdout);
-    pid_t p = fork();  // the patcher keeps its state in statics: every scene gets a fresh one
-    if (!p) { int bad = play(&SCENES[i]); printf("%s %zu %s\n", bad ? "FAIL" : "ok  ", i + 1, SCENES[i].name); fflush(stdout); _exit(bad ? 1 : 0); }
-    int st = 0;
-    waitpid(p, &st, 0);
-    if (st) { if (!WIFEXITED(st)) printf("FAIL %zu %s: signal %d\n", i + 1, SCENES[i].name, WTERMSIG(st)); failed++; }
+    failed += result(i, run(i, 0, false)) != 0;
+    if (argc > 1 || i < n - SWEPT) continue;
+    enum { STEPS = 40, AT_ONCE = 4 };
+    int count[3] = {0};
+    for (int k = 1; k <= STEPS; k += AT_ONCE) {
+      pid_t p[AT_ONCE];
+      for (int j = 0; j < AT_ONCE; j++) p[j] = run(i, (k + j) * 80, true);
+      for (int j = 0; j < AT_ONCE; j++) count[result(i, p[j]) % 3]++;
+    }
+    printf("%s    and shifted %d times by 0.08 ms: %d failed, in %d more the linker ended the game\n",
+           count[1] + count[2] ? "FAIL" : "ok  ", STEPS, count[1], count[2]);
+    failed += count[1] + count[2];
   }
   printf("patcher_test: %s\n", failed ? "FAILED" : "ok");
   return failed ? 1 : 0;

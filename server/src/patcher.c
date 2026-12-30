@@ -233,9 +233,17 @@ static bool mem_equals(pid_t pid, intptr_t addr, const void *want, size_t n) {
   return n <= sizeof(got) && mem_read(pid, addr, got, n) == 0 && !memcmp(got, want, n);
 }
 
-// Debugger write first (copy-on-write into read-only pages); if it did not take, open the page
-// up for a kernel copy and put its protection back. The page's protection must be known before
-// it is changed, and a failed restore is reported: a page left writable is not silently accepted.
+// The process whose read-only data mem_write has opened.
+static pid_t g_opened = -1;
+
+// Debugger write first; if it did not take (read-only data), open the page up and write again.
+//
+// The page stays open, on purpose. For every library it loads the kernel's linker opens the game's read-only
+// data, writes the import slots and closes it again, and kernel_mprotect changes the same mapping from outside,
+// without the kernel's lock. Up to 0.5.3 the protection was put back after each write. When the linker had
+// opened the page in between, that closed it under the linker: "[rtld] reloc_jmpslot: copyout() failed", and the
+// game was gone 1 to 2 s after its start (USA 01.017.000, 2026-11-23, PRX_PROCESS_STARTUP_FAILURE). A page that
+// is open does no harm: in 28 of 111 logged starts the restore had failed, and those games ran on.
 static int mem_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
   if (mdbg_copyin(pid, buf, addr, n) == 0 && mem_equals(pid, addr, buf, n)) return 0;
   intptr_t page = addr & ~(intptr_t)(PAGE - 1);
@@ -247,14 +255,11 @@ static int mem_write(pid_t pid, intptr_t addr, const void *buf, size_t n) {
     LOGD("patcher: protection of 0x%lx unknown (%d), not changing it", (long)page, prot);
     return -1;
   }
-  if (kernel_mprotect(pid, page, span, prot | PROT_READ | PROT_WRITE)) return -1;
-  int rc = kernel_proc_copyin(pid, buf, addr, n);
-  if (kernel_mprotect(pid, page, span, prot)) {
-    LOGW("patcher: could not restore protection %d on 0x%lx after writing (the page stays writable)", prot,
-         (long)page);
-    rc = -1;
+  if (!(prot & PROT_WRITE)) {
+    if (kernel_mprotect(pid, page, span, prot | PROT_READ | PROT_WRITE)) return -1;
+    g_opened = pid;
   }
-  return rc == 0 && mem_equals(pid, addr, buf, n) ? 0 : -1;
+  return kernel_proc_copyin(pid, buf, addr, n) == 0 && mem_equals(pid, addr, buf, n) ? 0 : -1;
 }
 
 // 1 already patched, 0 original bytes, -1 unreadable (not mapped yet), -2 unexpected bytes.
@@ -652,6 +657,44 @@ static bool upgrade_getter(pid_t pid, intptr_t base, size_t i, intptr_t real) {
   return true;
 }
 
+// Whether the dynamic linker has left the game's read-only data alone for QUIET_US. Each library it loads fills
+// slots on the import page, so a page that stays the same means no library is being loaded; the whole start takes
+// it 0.2 to 0.5 s in the reports. Nothing is written there for the first time before that. Once the online
+// manager exists (state not 0) the player's login is next, and the stubs have to be in by then: from there on
+// LATE_US is the longest wait. Call it only while something waits to be written; the first call starts the clock.
+#define QUIET_US (100 * 1000)
+#define LATE_US  (200 * 1000)
+static bool linker_quiet(pid_t pid, intptr_t base) {
+  static struct { pid_t pid; uint64_t sum; bool open; int64_t since, late; } q = {.pid = -1};
+  static uint64_t words[PAGE / sizeof(uint64_t)];
+  intptr_t page = base + (g_build->got[0] & ~(intptr_t)(PAGE - 1));
+  int64_t  t = now_micros();
+  if (mem_read(pid, page, words, sizeof(words))) {
+    q.pid = -1;
+    return false;
+  }
+  uint64_t sum = 1469598103934665603ULL;
+  for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) sum = (sum ^ words[i]) * 1099511628211ULL;
+  // Writable although nothing here opened it: the linker is at work right now.
+  int  prot = g_opened == pid ? 0 : kernel_get_vmem_protection(pid, page, PAGE);
+  bool open = prot > 0 && (prot & PROT_WRITE);
+  if (q.pid != pid || q.sum != sum || q.open != open) {
+    if (q.pid != pid) q.late = 0;
+    q.pid = pid;
+    q.sum = sum;
+    q.open = open;
+    q.since = t;
+  }
+  int32_t state = 0;
+  if (t - q.since < QUIET_US) {
+    if (mem_read(pid, base + g_build->online_state, &state, sizeof(state)) || !state) return false;
+    if (!q.late) q.late = t;
+    if (t - q.late < LATE_US) return false;
+  }
+  q.late = 0;
+  return true;
+}
+
 // True when no PSN slot waits for the dynamic linker any more. An unbound slot points back into the eboot (its
 // PLT entry). Past online state 0 the game is done loading: what is still unbound then binds at its first call,
 // so it can be written.
@@ -671,9 +714,10 @@ static bool linker_done(pid_t pid, intptr_t base) {
 // every tick: a slot the dynamic linker rebinds is pointed back. Returns the number of slots set.
 static int psn_hooks(pid_t pid, intptr_t base) {
   if (!g_cfg.psn_bypass) return 0;
+  int quiet = -1;  // the linker is quiet: not asked yet on this tick
   if (g_hooked_pid != pid) {
     g_hooks_in = false;
-    if (!linker_done(pid, base)) return 0;  // psn_hooks runs again on the next tick
+    if (!linker_done(pid, base) || !linker_quiet(pid, base)) return 0;  // psn_hooks runs again on the next tick
     uint32_t np = 0;
     bool     have_np = kernel_dynlib_handle(pid, "libSceNpManager.sprx", &np) == 0;
     intptr_t bound[3] = {0, 0, 0};
@@ -755,6 +799,7 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     memset(g_hook_seen, 0, sizeof(g_hook_seen));
     g_hook_retries = 0;
     LOGI("patcher: %zu bytes of PSN stubs at 0x%lx", code.n, (long)(base + g_build->stub_area));
+    quiet = 1;
   }
 
   int set = 0, waiting = 0, in = 0;
@@ -781,6 +826,8 @@ static int psn_hooks(pid_t pid, intptr_t base) {
       if (now != g_hook_seen[i]) { g_hook_seen[i] = now; g_hook_seen_at[i] = t; continue; }
       if (t - g_hook_seen_at[i] < REBIND_SETTLE_US) continue;
     }
+    if (quiet < 0) quiet = linker_quiet(pid, base);
+    if (!quiet) { waiting++; continue; }
     // The slot of a getter whose stub lacks the real function holds that function now (outside the
     // eboot, so not its lazy-binding stub): use it, so the game gets the console's own account.
     if (i < 3 && g_real_getter[i] == 0 && (now < base || now >= base + g_build->span))
@@ -835,6 +882,8 @@ static void entitlement_hook(pid_t pid, intptr_t base) {
     }
     return;
   }
+
+  if (!linker_quiet(pid, base)) return;
 
   ent_table_t table;
   char        names[512];
@@ -1000,7 +1049,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
   LOGI("patcher: %s is running as pid %d", g_title, pid);
   set_status("patching pid %d", pid);
   intptr_t base = 0;
-  bool     rodata_done = false;
+  bool     known = false, quiet = false;
   for (long waited = 0; waited < GIVE_UP_US; waited += POLL_US, usleep(POLL_US)) {
     if (waited % 1000000 == 0 && waited && !still_running(pid)) {
       LOGW("patcher: pid %d exited before it was patched", pid);
@@ -1013,7 +1062,7 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
       LOGI("patcher: eboot base 0x%lx", (long)base);
     }
 
-    if (!rodata_done) {
+    if (!known) {
       // The build is the one whose three strings are all original or already patched. Until one
       // build's sites are all readable, rodata is not mapped yet.
       int            state[3];
@@ -1053,26 +1102,40 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
       }
       if (g_build != match) LOGI("patcher: game build %s", match->version);
       g_build = match;
-      // A write can fail transiently when the page is not yet committed. Retry on the next poll
-      // rather than aborting; a stuck target shows up as the "gave up" timeout below.
-      bool all_written = true;
-      for (int i = 0; i < 3; i++) {
-        if (state[i] == 1) continue;
-        if (write_patch(pid, base, &patches[i])) {
-          set_status("pid %d: writing %s not ready, retrying", pid, patches[i].what);
-          all_written = false;
-          break;
-        }
-        LOGI("patcher: %s -> %s", patches[i].what, patches[i].repl);
-      }
-      if (!all_written) continue;
-      rodata_done = true;
+      known = true;
     }
 
-    // online_VersionConfigDomain is filled from the default during static init. If init ran
-    // before the default was patched, it still holds "config.hitman.io": overwrite it.
-    char cur[17];
-    if (mem_read(pid, base + g_build->domain_var, cur, sizeof(cur))) continue;
+    // Everything below is written once the game's static init has run (it fills online_VersionConfigDomain from
+    // the default, so the libraries the game starts with are in) and the linker is quiet. The game reads the
+    // strings when it connects, long after that.
+    char     cur[17];
+    uint64_t name = 0;
+    int32_t  disabled = 0, zero = 0;
+    if (mem_read(pid, base + g_build->domain_var, cur, sizeof(cur)) || !cur[0]) continue;
+    // OnlineResources_Disable: its static init stores the name pointer, then the default value.
+    if (g_build->res_disable &&
+        (mem_read(pid, base + g_build->res_disable, &name, sizeof(name)) || !name ||
+         mem_read(pid, base + g_build->res_disable + 0x18, &disabled, sizeof(disabled))))
+      continue;
+    if (!linker_quiet(pid, base)) continue;
+    if (!quiet) LOGI("patcher: the game's start is through, %ld ms after it was seen", waited / 1000);
+    quiet = true;
+
+    // A write can fail transiently when the page is not yet committed. Retry on the next poll rather than
+    // aborting; a stuck target shows up as the "gave up" timeout below.
+    bool all_written = true;
+    for (int i = 0; i < 3 && all_written; i++) {
+      int st = check(pid, base, &patches[i]);
+      if (st == 1) continue;
+      if (st != 0 || write_patch(pid, base, &patches[i])) {
+        set_status("pid %d: writing %s not ready, retrying", pid, patches[i].what);
+        all_written = false;
+      } else {
+        LOGI("patcher: %s -> %s", patches[i].what, patches[i].repl);
+      }
+    }
+    if (!all_written) continue;
+
     size_t dn = strlen(g_cfg.patch_domain) + 1;
     if (!memcmp(cur, g_cfg.patch_domain, dn)) {
       LOGI("patcher: online_VersionConfigDomain = %s", g_cfg.patch_domain);
@@ -1082,25 +1145,16 @@ static patch_rc_t patch_process(pid_t pid, intptr_t *base_out) {
         continue;  // retry on the next poll
       }
       LOGI("patcher: online_VersionConfigDomain config.hitman.io -> %s", g_cfg.patch_domain);
-    } else if (cur[0] == '\0') {
-      continue;  // static init has not run yet
     } else {
       cur[16] = '\0';
       LOGW("patcher: online_VersionConfigDomain is already \"%s\" (set elsewhere), leaving it", cur);
     }
-    // OnlineResources_Disable: its static init stores the name pointer, then the default value.
-    if (g_build->res_disable) {
-      uint64_t name = 0;
-      int32_t  val = 0, zero = 0;
-      if (mem_read(pid, base + g_build->res_disable, &name, sizeof(name)) || !name) continue;
-      if (mem_read(pid, base + g_build->res_disable + 0x18, &val, sizeof(val))) continue;
-      if (val) {
-        if (mem_write(pid, base + g_build->res_disable + 0x18, &zero, sizeof(zero))) {
-          set_status("pid %d: writing OnlineResources_Disable not ready, retrying", pid);
-          continue;
-        }
-        LOGI("patcher: OnlineResources_Disable %d -> 0", val);
+    if (disabled) {
+      if (mem_write(pid, base + g_build->res_disable + 0x18, &zero, sizeof(zero))) {
+        set_status("pid %d: writing OnlineResources_Disable not ready, retrying", pid);
+        continue;
       }
+      LOGI("patcher: OnlineResources_Disable %d -> 0", disabled);
     }
     notify("HITMAN 3 online -> local server (%s)", g_cfg.patch_domain);
     set_status("pid %d patched, game uses http://%s", pid, g_cfg.patch_domain);
