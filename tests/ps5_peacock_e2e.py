@@ -10,6 +10,7 @@ Needs: server/build/hitman-server-host (make -C server host), server/peacock/chu
 """
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import uuid
@@ -106,12 +108,47 @@ class Game:
         return self.req("GET", f"/profiles/page/{name}{q}")
 
 
+class PictureHost(http.server.BaseHTTPRequestHandler):
+    """Stands in for the picture host: it has two pictures, trouble with one, and none of the rest."""
+    PICTURE = bytes.fromhex("ffd8ffe0") + b"a picture the host has" * 3000
+    HAS = ["images/challenges/miami/dolphin.jpg", "images/unlockables/outfit_ef223b60-b53a-4c7b-b914-13c3310fc61a_0.jpg"]
+    asked = []
+
+    def do_GET(self):
+        self.asked.append(self.path[1:])
+        has = self.path[1:] in self.HAS
+        self.send_response(200 if has else 503 if "broken" in self.path else 404)
+        self.send_header("Content-Length", str(len(self.PICTURE) if has else 0))
+        self.end_headers()
+        if has:
+            self.wfile.write(self.PICTURE)
+
+    def log_message(self, *a):
+        pass
+
+
+def bundle_for(work, picture_port):
+    """The built server with the stand-in above as its picture host, next to links to Peacock's own files."""
+    d = os.path.join(work, "bundle")
+    os.makedirs(d)
+    for name in os.listdir(PEACOCK):
+        if name not in ("chunk0.js", "chunk0.js.map"):
+            os.symlink(os.path.join(PEACOCK, name), os.path.join(d, name))
+    with open(os.path.join(PEACOCK, "chunk0.js"), encoding="utf-8") as f:
+        js = f.read()
+    assert js.count("https://img.rdil.rocks/images") == 1, "the picture host's address isn't in chunk0.js once"
+    with open(os.path.join(d, "chunk0.js"), "w", encoding="utf-8") as f:
+        f.write(js.replace("https://img.rdil.rocks/images", f"http://127.0.0.1:{picture_port}/images"))
+    return os.path.join(d, "chunk0.js")
+
+
 def _spawn_backend(pk_dir, pk_port, pk_log):
+    bundle = os.path.join(os.path.dirname(pk_dir), "bundle", "chunk0.js")
     if QJS:
-        return subprocess.Popen([QJS, JSDIR, os.path.join(PEACOCK, "chunk0.js"), pk_dir],
+        return subprocess.Popen([QJS, JSDIR, bundle, pk_dir],
                                 cwd=pk_dir, stdout=pk_log, stderr=subprocess.STDOUT,
                                 env=dict(os.environ, PORT=str(pk_port), HOST="127.0.0.1"))
-    return subprocess.Popen([NODE, os.path.join(PEACOCK, "chunk0.js")], cwd=pk_dir, stdout=pk_log,
+    return subprocess.Popen([NODE, bundle], cwd=pk_dir, stdout=pk_log,
                             stderr=subprocess.STDOUT, env=dict(os.environ, PORT=str(pk_port), HOST="127.0.0.1"))
 
 # One of each kind of loadout item: Peacock's list has them, the test's game doesn't.
@@ -139,6 +176,9 @@ def main(keep):
     os.makedirs(os.path.join(pk_dir, "ps5"))
     with open(os.path.join(pk_dir, "ps5", "dynamic_resources_ps5.ids.json"), "w") as f:
         json.dump([i for i in repo_ids if i not in NOT_IN_GAME.values()], f)
+    pictures = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PictureHost)
+    threading.Thread(target=pictures.serve_forever, daemon=True).start()
+    bundle_for(work, pictures.server_address[1])
     pk_log = open(os.path.join(pk_dir, "peacock.log"), "w")
     pk = _spawn_backend(pk_dir, pk_port, pk_log)
     with open(os.path.join(px_dir, "config.ini"), "w") as f:
@@ -338,6 +378,30 @@ def main(keep):
         with open(os.path.join(pk_dir, "peacock.log")) as f:
             replays = f.read().count("already processed for session")
         check(replays == 3, f"the engine skipped all 3 replayed events ({replays})")
+
+        print("pictures the game's own packages lack")
+        # The requests of a 01.017.000 game's mission end screen (a report of 2026-11-16); neither it nor the host has them.
+        lacking = ["profile_challenges/classics_backtobasicssniper.jpg", "categories/packargentum/argentum_wrapper.jpg",
+                   "categories/packargentum/argentum_foxexploder.jpg", "wet/rat_hacktilyoudrop.jpg", "profile_challenges/classics_atietodiefor.jpg"]
+        picture = lambda p: g.req("GET", f"/resources-8-25/images/challenges/{p}?sv=2018-03-28&ver=h3")
+        got = [picture(p) for p in lacking * 2]
+        check({(st, h.get("content-type")) for st, h, _ in got} == {(200, "image/jpg")}, "one the host lacks is answered with a picture", [(x[0], x[1].get("content-type")) for x in got])
+        sof = got[0][2].find(bytes.fromhex("ffc00011"))
+        check(len({b for _, _, b in got}) == 1 and got[0][2][:4].hex() == "ffd8ffe0" and got[0][2][-2:].hex() == "ffd9"
+              and got[0][2][sof + 5:sof + 9] == (517).to_bytes(2, "big") + (693).to_bytes(2, "big"), "the stand-in, a whole JPEG of 693x517")
+        st, h, dolphin = picture("miami/dolphin.jpg")
+        check(st == 200 and dolphin == PictureHost.PICTURE, "one the host has comes from there", (st, len(dolphin)))
+        check(picture("broken.jpg")[0] == 500, "a host with trouble isn't taken for one that lacks it")
+        time.sleep(0.3)
+        pk_log.flush()
+        with open(os.path.join(pk_dir, "peacock.log")) as f:
+            named = [line for line in f if "picture host doesn't have" in line]
+        check(len(named) == len(lacking) and all(sum(p in line for line in named) == 1 for p in lacking), "the log names each once", named)
+        kept = sorted(os.path.relpath(os.path.join(d, x), pk_dir) for d, _, fs in os.walk(os.path.join(pk_dir, "images")) for x in fs)
+        check(kept == PictureHost.HAS, "only the host's own pictures are kept on disk", kept)
+        st, h, again = picture("miami/dolphin.jpg")
+        check(st == 200 and again == dolphin and h.get("content-type") == "image/jpg" and PictureHost.asked.count(PictureHost.HAS[0]) == 1,
+              "and come from there the next time", (st, h, PictureHost.asked))
 
         print("restart: durability")
         xp_before = prog["PlayerProfileXP"]["Total"]

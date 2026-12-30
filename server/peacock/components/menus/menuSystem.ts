@@ -24,7 +24,7 @@ import { getConfig } from "../configSwizzleManager"
 import { readFile } from "fs/promises"
 import { GameVersion, RequestWithJwt } from "../types/types"
 import { log, LogLevel } from "../loggingInterop"
-import { imageFetchingMiddleware } from "./imageHandler"
+import { imageFetchingMiddleware, setPictureType } from "./imageHandler"
 import { ps5DashboardWithUpdater } from "../ps5/ps5Updater"
 import { SyncBailHook, SyncHook } from "../hooksImpl"
 import { ps5DynamicResourcesPath } from "../ps5/ps5Platform"
@@ -827,8 +827,8 @@ menuSystemPreRouter.get(
 
 menuSystemRouter.use(
     "/images/",
+    serveStatic("images", { fallthrough: true, setHeaders: setPictureType }),
     // @ts-expect-error No type issue is actually here.
-    serveStatic("images", { fallthrough: true }),
     imageFetchingMiddleware,
 )
 

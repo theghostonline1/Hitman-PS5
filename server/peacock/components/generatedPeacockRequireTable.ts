@@ -79,6 +79,7 @@ import * as multiplayerMenuData from "./multiplayer/multiplayerMenuData"
 import * as multiplayerService from "./multiplayer/multiplayerService"
 import * as multiplayerUtils from "./multiplayer/multiplayerUtils"
 import * as branding from "./ps5/branding"
+import * as ps5Pictures from "./ps5/ps5Pictures"
 import * as ps5Platform from "./ps5/ps5Platform"
 import * as ps5Router from "./ps5/ps5Router"
 import * as ps5Updater from "./ps5/ps5Updater"
@@ -150,6 +151,7 @@ export default {
     "@peacockproject/core/multiplayer/multiplayerService": multiplayerService,
     "@peacockproject/core/multiplayer/multiplayerUtils": multiplayerUtils,
     "@peacockproject/core/ps5/branding": branding,
+    "@peacockproject/core/ps5/ps5Pictures": ps5Pictures,
     "@peacockproject/core/ps5/ps5Platform": ps5Platform,
     "@peacockproject/core/ps5/ps5Router": ps5Router,
     "@peacockproject/core/ps5/ps5Updater": ps5Updater,

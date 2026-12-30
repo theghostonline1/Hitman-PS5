@@ -2,7 +2,7 @@
 
 This is a modified version of [Peacock](https://github.com/thepeacockproject/Peacock) by The Peacock
 Project and its contributors, changed by theghostonline and the Hitman PS5 contributors between
-2026-10-15 and 2026-12-28 so that HITMAN World of Assassination works with it on a PS5. It is released
+2026-10-15 and 2026-12-30 so that HITMAN World of Assassination works with it on a PS5. It is released
 under the same licence, AGPL-3.0 (`LICENSE`), and comes without any warranty. It is not affiliated with
 or endorsed by The Peacock Project: please don't take problems with it to them.
 
@@ -42,7 +42,11 @@ names them all. Home page and releases: https://github.com/theghostonline1/Hitma
 - **Nothing the player's game doesn't have** (2026-11-02, 2026-11-16): items and challenges from newer versions stay hidden, and a saved suit that
   isn't there falls back to the default one. `components/inventory.ts`, `components/menus/planning.ts`,
   `components/candle/challengeHelpers.ts`
-- **Tests:** `tests/src/ps5Platform.test.ts`, `tests/src/ps5LegacyEntitlements.test.ts`, `tests/src/ps5Branding.test.ts` (new)
+- **Pictures the picture host doesn't have** (2026-12-30): the menus show a stand-in instead of an empty tile, and the log names each
+  one once. A picture kept on disk is served as a picture, not as text. `components/menus/imageHandler.ts`,
+  `components/menus/menuSystem.ts`, `components/ps5/ps5Pictures.ts` (new; drawn by `scripts/stand_in_picture.py`)
+- **Tests:** `tests/src/ps5Platform.test.ts`, `tests/src/ps5LegacyEntitlements.test.ts`, `tests/src/ps5Branding.test.ts`,
+  `tests/src/ps5Pictures.test.ts` (new)
 - **Files that weren't in upstream's repository:** `PS5-CHANGES.md` (this one) and `THIRDPARTYNOTICES.txt`, the licences of the packages the bundle
   contains, which Peacock's own build writes
 

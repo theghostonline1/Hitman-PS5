@@ -137,7 +137,7 @@
     extname(p) { const b = path.basename(p); const i = b.lastIndexOf("."); return i > 0 ? b.slice(i) : ""; },
     parse(p) { const dir = path.dirname(p), base = path.basename(p), ext = path.extname(base); return { root: p.startsWith("/") ? "/" : "", dir, base, ext, name: ext ? base.slice(0, -ext.length) : base }; },
     isAbsolute(p) { return p.startsWith("/"); },
-    relative(from, to) { const f = path.resolve(from).split("/"), t = path.resolve(to).split("/"); let i = 0; while (i < f.length && i < t.length && f[i] === t[i]) i++; return [...f.slice(i).map(() => ".."), ...t.slice(i)].join("/") || "."; },
+    relative(from, to) { const f = path.resolve(from).split("/").filter(Boolean), t = path.resolve(to).split("/").filter(Boolean); let i = 0; while (i < f.length && i < t.length && f[i] === t[i]) i++; return [...f.slice(i).map(() => ".."), ...t.slice(i)].join("/") || "."; },
   };
   path.posix = path; path.win32 = path;
   def("path", path);
