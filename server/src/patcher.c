@@ -110,6 +110,14 @@ static const build_t BUILDS[] = {
      {0x25147d0, 0x25147d8, 0x2514808, 0x2514b60, 0x2514b90, 0x2514b48, 0x2514828, 0x2514830, 0x2514838, 0x2514820,
       0x25147e0, 0x25147e8, 0x25147f8, 0x25147f0, 0x2514840},
      0x3c476d8, NULL, 40, 0},
+    // 01.043.000 (client 8.26.0), eboot.bin (decrypted ELF) sha256 d4da4d2b...4677, from malla. Text ends at
+    // 0x1be3e0c, so only 0x1f0 bytes are left for stubs (see stub_packed). The RELRO segment's file part ends at
+    // 0x253a390 (SCE_PROCPARAM last), its pages run to 0x253c000. OnlineResources_Disable defaults to 1 here too
+    // (static init at 0xcf6571), and state 40 is connected (UI_CONNECTION_STATUS_* table at 0x23e40b0).
+    {"01.043.000", 0x217a287, 0x213dc09, 0x2189049, 0x3c5c138, 0x3d034b8, 0x1be3e10, 0x253b000, 0x5738000, 40,
+     {0x252a518, 0x252a520, 0x252a550, 0x252a8a8, 0x252a8d8, 0x252a890, 0x252a570, 0x252a578, 0x252a580, 0x252a568,
+      0x252a528, 0x252a530, 0x252a540, 0x252a538, 0x252a588},
+     0x3c5c9b8, NULL, 40, 0},
 };
 #define NBUILDS (sizeof(BUILDS) / sizeof(BUILDS[0]))
 
@@ -229,8 +237,12 @@ static int mem_read(pid_t pid, intptr_t addr, void *buf, size_t n) {
 }
 
 static bool mem_equals(pid_t pid, intptr_t addr, const void *want, size_t n) {
-  char got[64];
-  return n <= sizeof(got) && mem_read(pid, addr, got, n) == 0 && !memcmp(got, want, n);
+  char got[256];
+  for (size_t o = 0, k; o < n; o += k) {
+    k = n - o < sizeof(got) ? n - o : sizeof(got);
+    if (mem_read(pid, addr + (intptr_t)o, got, k) || memcmp(got, (const char *)want + o, k)) return false;
+  }
+  return true;
 }
 
 // The process whose read-only data mem_write has opened.
@@ -390,6 +402,22 @@ static size_t stub_with_fallback(code_t *c, intptr_t real, fill_t fill, const vo
   return at;
 }
 
+// The short form for packed stubs: calls the real function, and if that fails goes on in the stub with only the
+// fallback value, which is `fallback` bytes from the start of this code.
+static size_t stub_real_first(code_t *c, intptr_t real, intptr_t fallback) {
+  size_t at = align16(c);
+  E(0x56);  // push rsi (keeps the stack 16-byte aligned for the call)
+  E(0x48, 0xB8);
+  e64(c, (uint64_t)real);  // mov rax, real
+  E(0xFF, 0xD0);           // call rax
+  E(0x5E);                 // pop rsi
+  E(0x85, 0xC0);           // test eax, eax
+  E(0x0F, 0x85);           // jnz fallback
+  e32(c, (uint32_t)(fallback - (intptr_t)(c->n + 4)));
+  E(0xC3);
+  return at;
+}
+
 typedef struct {
   const char *name;  // the GOT slot is build_t.got[] at the same index
   size_t      stub;  // offset of the stub in the code buffer
@@ -512,6 +540,8 @@ static const char *const KNOWN_LABELS[] = {
     "00000H3ELUSIVE08",
     // client 8.25.0
     "000000000000EG03", "000000000000EG04", "00000H3ELUSIVE09", "00000H3ELUSIVE10",
+    // client 8.26.0
+    "000000000000EG05", "00000H3ELUSIVE11",
 };
 #define NKNOWN (sizeof(KNOWN_LABELS) / sizeof(KNOWN_LABELS[0]))
 
@@ -577,7 +607,9 @@ static bool write_ent_table(pid_t pid, intptr_t base, const ent_table_t *t) {
     LOGE("patcher: add-on table area 0x%lx is in use, add-ons not added", (long)(base + g_build->ent_table));
     return false;
   }
-  return mem_write(pid, base + g_build->ent_table, t, sizeof(*t)) == 0;
+  if (mem_write(pid, base + g_build->ent_table, t, sizeof(*t)) == 0) return true;
+  LOGE("patcher: writing the add-on table at 0x%lx failed, add-ons not added", (long)(base + g_build->ent_table));
+  return false;
 }
 
 // Code writes go through the debugger path, which keeps the page executable. The PLT shares this
@@ -614,6 +646,11 @@ static size_t stub_room(void) {
   return room < STUB_AREA_LEN ? room : STUB_AREA_LEN;
 }
 
+// The PSN stubs (339 bytes) and the add-on stub (296) with 16-byte alignment need more than 01.043.000 has. A
+// build with less room than this gets them packed: no padding, and functions with the same answer share one stub.
+#define ROOM_ALIGNED 0x2b0
+static bool stub_packed(void) { return stub_room() < ROOM_ALIGNED; }
+
 static bool stub_area_free(pid_t pid, intptr_t addr, const uint8_t *code, size_t n) {
   uint8_t cur[STUB_AREA_LEN];
   size_t  room = stub_room();
@@ -634,16 +671,17 @@ static bool stub_area_free(pid_t pid, intptr_t addr, const uint8_t *code, size_t
 static bool upgrade_getter(pid_t pid, intptr_t base, size_t i, intptr_t real) {
   static code_t c;
   memset(&c, 0, sizeof(c));
+  c.packed = stub_packed();
   static const fill_t FILL[3] = {FILL_ONLINE_ID, FILL_ACCOUNT_ID, FILL_COUNTRY};
   const void *value = i == 0 ? (const void *)g_fb_online : i == 1 ? (const void *)&g_fallback_account : (const void *)g_fb_country;
-  size_t off = stub_with_fallback(&c, real, FILL[i], value);
+  intptr_t at = base + g_build->stub_area + (intptr_t)g_stub_used;
+  size_t   off = stub_packed() ? stub_real_first(&c, real, g_stub_addr[i] - at) : stub_with_fallback(&c, real, FILL[i], value);
   if (g_stub_used + c.n > stub_room()) {
     LOGW("patcher: %s: no room for a stub calling the real function (%zu + %zu bytes); it keeps the fallback",
          g_hooks[i].name, g_stub_used, c.n);
     g_real_getter[i] = -1;  // do not try again for this process
     return false;
   }
-  intptr_t at = base + g_build->stub_area + (intptr_t)g_stub_used;
   if (code_write(pid, at, c.b, c.n)) {
     LOGW("patcher: %s: writing a stub calling the real function failed; it keeps the fallback", g_hooks[i].name);
     g_real_getter[i] = -1;
@@ -759,6 +797,7 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     static code_t code;
     memset(&code, 0, sizeof(code));
     code_t *c = &code;
+    c->packed = stub_packed();
     static const char auth[16] = {'h', 'i', 't', 'm', 'a', 'n', '-', 'p', 's', '5', '-', 'l', 'o', 'c', 'a', 'l'};
     g_hooks[0].stub = stub_with_fallback(c, real_online, FILL_ONLINE_ID, online_id);
     g_hooks[1].stub = stub_with_fallback(c, real_account, FILL_ACCOUNT_ID, &account_id);
@@ -767,13 +806,14 @@ static int psn_hooks(pid_t pid, intptr_t base) {
     g_hooks[4].stub = stub_out8(c, 1);       // has signed up
     g_hooks[5].stub = stub_return(c, 0);     // no state callback, so nothing reports "signed out"
     g_hooks[6].stub = stub_return(c, 0x1);   // request id
-    g_hooks[7].stub = stub_return(c, 0);     // reachability started
-    g_hooks[8].stub = stub_out32(c, 0);      // finished, result 0 (reachable)
-    g_hooks[9].stub = stub_return(c, 0);     // delete request
-    g_hooks[10].stub = stub_return(c, 0x1);  // auth request id
+    bool share = c->packed;
+    g_hooks[7].stub = share ? g_hooks[5].stub : stub_return(c, 0);     // reachability started
+    g_hooks[8].stub = stub_out32(c, 0);                                // finished, result 0 (reachable)
+    g_hooks[9].stub = share ? g_hooks[5].stub : stub_return(c, 0);     // delete request
+    g_hooks[10].stub = share ? g_hooks[6].stub : stub_return(c, 0x1);  // auth request id
     g_hooks[11].stub = stub_auth_code(c, auth, 256);
-    g_hooks[12].stub = stub_out32(c, 0);  // auth poll finished, result 0
-    g_hooks[13].stub = stub_return(c, 0);
+    g_hooks[12].stub = share ? g_hooks[8].stub : stub_out32(c, 0);  // auth poll finished, result 0
+    g_hooks[13].stub = share ? g_hooks[5].stub : stub_return(c, 0);
 
     if (code.n >= stub_room()) {
       LOGE("patcher: PSN stubs do not fit (%zu bytes, %zu free)", code.n, stub_room());
@@ -899,6 +939,7 @@ static void entitlement_hook(pid_t pid, intptr_t base) {
 
   static code_t ent;
   memset(&ent, 0, sizeof(ent));
+  ent.packed = stub_packed();
   size_t off = stub_entitlements(&ent, (uint64_t)real, (uint64_t)(base + g_build->ent_table));
   if (g_stub_used + ent.n > stub_room()) {
     LOGE("patcher: entitlement stub does not fit (%zu + %zu bytes)", g_stub_used, ent.n);

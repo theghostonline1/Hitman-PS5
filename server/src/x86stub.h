@@ -12,6 +12,7 @@
 typedef struct {
   uint8_t b[STUB_AREA_LEN];
   size_t  n;
+  int     packed;  // no padding between stubs, for a build with little room
 } code_t;
 
 static inline void emit(code_t *c, const void *p, size_t n) {
@@ -30,7 +31,7 @@ static inline void emit(code_t *c, const void *p, size_t n) {
 static inline void e32(code_t *c, uint32_t v) { emit(c, &v, 4); }
 static inline void e64(code_t *c, uint64_t v) { emit(c, &v, 8); }
 static inline size_t align16(code_t *c) {
-  while (c->n % 16) E(0xCC);
+  while (!c->packed && c->n % 16) E(0xCC);
   return c->n;
 }
 

@@ -15,13 +15,25 @@
 //   [rtld] <212> ERROR reloc_jmpslot:6569: copyout() failed. where=0x2964470
 //   [rtld] <212> ERROR relocate_one_object:4543: C: relocation error #2 (eboot.bin)
 //   # exception: 0xa0020104 (PRX_PROCESS_STARTUP_FAILURE)
+// With EBOOT=<a decrypted eboot.bin of 01.043.000> the scenes of that build run on the real file: its strings,
+// import slots and padding instead of stand-ins.
 #include <assert.h>
+#include <dirent.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
+
+// The add-ons of other titles, which the patcher looks up under /user/addcont.
+static DIR *sim_opendir(const char *path);
+static int  sim_stat(const char *path, struct stat *st);
+#define opendir sim_opendir
+#define stat(p, s) sim_stat(p, s)
 
 #ifndef PATCHER_C
 #define PATCHER_C "../src/patcher.c"
@@ -53,6 +65,8 @@ typedef struct {
   bool        users_elsewhere;   // the user object isn't where 01.017.000 has it
   int64_t     libs_until;        // the start loads one library after another until then (0: until just before init)
   int64_t     game_libs[4];      // libraries the game loads itself later on
+  bool        unbound;           // the slots are bound at "rebind" only, not at the start
+  bool        addons;            // add-ons are installed for another HITMAN title; the game asks for its list
   // expected
   bool        connects;
   const char *log, *not_log, *warn;  // text the log must have, must not have, and the app's warning
@@ -86,8 +100,16 @@ static int real_account(int u, uint64_t *id) { (void)u; if (!S->real_works) retu
 static int real_country(int u, char *cc) { (void)u; if (!S->real_works) return SIGNED_OUT; strcpy(cc, "us"); return 0; }
 static int real_state(int u, int *st) { (void)u; *st = 1; return 0; }  // SCE_NP_STATE_SIGNED_OUT
 static int real_fails(void) { return SIGNED_OUT; }
+// Its own list: one add-on with an activated account, an error without.
+static int real_list(unsigned label, uint8_t *list, uint32_t n, uint32_t *hit) {
+  (void)label;
+  if (!S->real_works) return SIGNED_OUT;
+  if (list && n) { memset(list, 0, ENT_ENTRY); strcpy((char *)list, "H1LEGACYSTANDARD"); list[20] = 3; list[24] = 4; }
+  *hit = 1;
+  return 0;
+}
 static void *const REAL[NHOOKS] = {real_online, real_account, real_country, real_state, real_fails, real_fails, real_fails,
-                                   real_fails, real_fails, real_fails, real_fails, real_fails, real_fails, real_fails, real_fails};
+                                   real_fails, real_fails, real_fails, real_fails, real_fails, real_fails, real_fails, real_list};
 
 // Calls import i the way the game does, through its GOT slot. The stub area is run from a copy.
 static int call_np(int i, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
@@ -100,6 +122,9 @@ static int call_np(int i, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     assert(code != MAP_FAILED);
     mprotect(code, 2 * PAGE, PROT_READ | PROT_WRITE);
     memcpy(code, at(B->stub_area), STUB_AREA_LEN);
+    // The add-on stub holds the address of its table in the game, which is elsewhere here.
+    uint64_t table = (uint64_t)(BASE + B->ent_table), here = (uint64_t)(uintptr_t)at(B->ent_table);
+    for (size_t o = 0; o + 8 <= STUB_AREA_LEN; o++) if (!memcmp(code + o, &table, 8)) memcpy(code + o, &here, 8);
     mprotect(code, 2 * PAGE, PROT_READ | PROT_EXEC);
     fn = code + (to - BASE - B->stub_area);
   }
@@ -183,11 +208,50 @@ static void preauthenticate(int64_t t) {
   set_state(7);
 }
 
+// ---------------------------------------------------------------- the add-ons
+static char g_addcont[64];
+static const char *const ADDONS[] = {"000000000000EG05", "00000H3ELUSIVE11", "00000H3ELUSIVE99"};  // the last: not in the game
+static const char *addcont_path(const char *path, char *out, size_t n) {
+  snprintf(out, n, "%s%s", g_addcont[0] ? g_addcont : "/nowhere", path);
+  return out;
+}
+#undef opendir
+#undef stat
+static DIR *sim_opendir(const char *path) { char p[256]; return opendir(addcont_path(path, p, sizeof(p))); }
+static int  sim_stat(const char *path, struct stat *st) { char p[256]; return stat(addcont_path(path, p, sizeof(p)), st); }
+static void addons_install(bool install) {
+  char p[256];
+  if (install) { strcpy(g_addcont, "/tmp/hs-addcont-XXXXXX"); assert(mkdtemp(g_addcont)); }
+  const char *const DIRS[] = {"/user", "/user/addcont", "/user/addcont/PPSA01768"};
+  for (int i = 0; i < 3 && install; i++) assert(!mkdir(addcont_path(DIRS[i], p, sizeof(p)), 0700));
+  for (size_t i = 0; i < sizeof(ADDONS) / sizeof(ADDONS[0]); i++) {
+    char dir[96], pkg[112];
+    snprintf(dir, sizeof(dir), "/user/addcont/PPSA01768/%s", ADDONS[i]);
+    snprintf(pkg, sizeof(pkg), "%s/ac.pkg", dir);
+    if (install) { assert(!mkdir(addcont_path(dir, p, sizeof(p)), 0700)); fclose(fopen(addcont_path(pkg, p, sizeof(p)), "w")); }
+    else { unlink(addcont_path(pkg, p, sizeof(p))); rmdir(addcont_path(dir, p, sizeof(p))); }
+  }
+  for (int i = 2; i >= 0 && !install; i--) rmdir(addcont_path(DIRS[i], p, sizeof(p)));
+  if (!install) rmdir(g_addcont);
+}
+// The game asks twice, for the number and then for the entries.
+static char g_listed[256];
+static void ask_addons(void) {
+  uint32_t n = 0, got = 0;
+  uint8_t  list[8][ENT_ENTRY];
+  memset(list, 0, sizeof(list));
+  if (call_np(14, 0, 0, 0, (uintptr_t)&n) || n > 8) { snprintf(g_listed, sizeof(g_listed), "the first call failed (%u)", n); return; }
+  if (call_np(14, 0, (uintptr_t)list, n, (uintptr_t)&got) || got != n) { snprintf(g_listed, sizeof(g_listed), "the second call failed (%u, %u)", n, got); return; }
+  g_listed[0] = 0;
+  for (uint32_t i = 0; i < n; i++) snprintf(g_listed + strlen(g_listed), sizeof(g_listed) - strlen(g_listed), "%s%.16s", i ? " " : "", list[i]);
+}
+
 static void frame(int64_t t) {
   int st = rd32(B->online_state);
   if (st == 5) set_state(6);
   else if (st == 6) preauthenticate(t);
   else if (st == 7 && !S->no_route) { g_requests++; set_state(10); }
+  else if (st == 10 && S->addons && !g_listed[0]) ask_addons();
   else if (st == 10) set_state(B->nlabels == 23 ? 38 : 40);
 }
 
@@ -195,7 +259,11 @@ static void run_to(int64_t now) {
   static int64_t next_frame;
   int64_t t = now - g_t0;
   link_to(t);
-  if (g_step == 0 && t >= S->bind) { bind_slots(0, S->auth ? 10 : 14); g_step++; }
+  if (g_step == 0 && t >= S->bind) {
+    if (!S->unbound) bind_slots(0, S->auth ? 10 : 14);
+    if (S->addons && !S->unbound) bind_slots(14, 15);
+    g_step++;
+  }
   if (g_step == 1 && t >= S->init) {
     strcpy(at(B->domain_var), at(B->domain_def));
     if (B->res_disable) { uint64_t p = 1; memcpy(at(B->res_disable), &p, 8); wr32(B->res_disable + 0x18, 1); }
@@ -207,7 +275,7 @@ static void run_to(int64_t now) {
   if (g_step == 5 && t >= S->connect) { set_state(5); g_step++; next_frame = t; }
   static bool rebound, auth_bound;
   if (S->auth > 0 && !auth_bound && t >= S->auth) { bind_slots(10, 14); auth_bound = true; }
-  if (S->rebind && !rebound && t >= S->rebind) { bind_slots(0, 14); rebound = true; }
+  if (S->rebind && !rebound && t >= S->rebind) { bind_slots(0, S->addons ? 15 : 14); rebound = true; }
   if (g_step == 6) for (; next_frame <= t; next_frame += 50 * MS) frame(next_frame);
 }
 
@@ -322,6 +390,8 @@ unsigned http_game_requests(void) { return g_requests; }
 #define EU17 "PPSA16387", "01.017.000"
 #define EU41 "PPSA16387", "01.041.000"
 #define EU41B "PPSA16387", "01.041.000 backport"
+#define LATE_LOGIN 467 * MS, 750 * MS, 12000 * MS, 13000 * MS, 21700 * MS, 45000 * MS
+#define EU43 "PPSA16387", "01.043.000"
 #define TIMES 467 * MS, 750 * MS, 1200 * MS, 1650 * MS, 21700 * MS, 45000 * MS  // init .. end, as in the report
 
 static const scene_t SCENES[] = {
@@ -347,6 +417,21 @@ static const scene_t SCENES[] = {
      .log = "not bound yet", .not_log = "signed out"},
     {"the first request never arrives: the log says so", USA, 0, 380 * MS, 300 * MS, TIMES, .no_route = true, .connects = false,
      .log = "asked this server for nothing", .warn = "online state 7"},
+    {"01.043.000: the library is found late", EU43, 0, 380 * MS, 300 * MS, TIMES, .users_elsewhere = true, .connects = true},
+    {"01.043.000, activated account, add-ons of another title", EU43, 0, 5 * MS, 300 * MS, TIMES, .users_elsewhere = true, .addons = true,
+     .real_works = true, .connects = true, .log = "2 add-on(s) from other titles"},
+    {"01.043.000: never found by name, slots bound late, add-ons of another title", EU43, 0, -1, 4000 * MS, 467 * MS, 750 * MS, 6000 * MS,
+     7000 * MS, 21700 * MS, 45000 * MS, .libs_until = 4100 * MS, .users_elsewhere = true, .addons = true, .connects = true, .log = "2 add-on(s) from other titles"},
+    {"01.043.000: the same, activated account", EU43, 0, -1, 4000 * MS, 467 * MS, 750 * MS, 6000 * MS, 7000 * MS, 21700 * MS, 45000 * MS,
+     .libs_until = 4100 * MS, .users_elsewhere = true, .addons = true, .real_works = true, .connects = true, .log = "2 add-on(s) from other titles"},
+    {"01.043.000: the real account functions turn up after the stubs", EU43, 0, -1, 300 * MS, LATE_LOGIN, .unbound = true, .rebind = 15000 * MS,
+     .users_elsewhere = true, .addons = true, .real_works = true, .connects = true, .log = "taken from its GOT slot"},
+    {"01.043.000: the same, and they fail: the fallback identity", EU43, 0, -1, 300 * MS, LATE_LOGIN, .unbound = true, .rebind = 15000 * MS,
+     .users_elsewhere = true, .addons = true, .connects = true, .log = "taken from its GOT slot"},
+    {"01.041.000: the real account functions turn up after the stubs", EU41, 0, -1, 300 * MS, LATE_LOGIN, .unbound = true, .rebind = 15000 * MS,
+     .users_elsewhere = true, .real_works = true, .connects = true, .log = "taken from its GOT slot"},
+    {"01.041.000, add-ons of another title", EU41, 0, 5 * MS, 300 * MS, TIMES, .users_elsewhere = true, .addons = true, .real_works = true, .connects = true,
+     .log = "no add-ons installed"},
     // The two crash reports. The first is the USA start that died, with the times of the start before it, which didn't.
     {"USA start that crashed: seen at once, libraries still loading", USA, 0, 60 * MS, 150 * MS, 195 * MS, 520 * MS, 800 * MS,
      1050 * MS, 21700 * MS, 45000 * MS, .auth = 160 * MS, .connects = true, .not_log = "signed out"},
@@ -360,21 +445,56 @@ static const scene_t SCENES[] = {
 };
 #define SWEPT 4  // the last ones are played with the linker shifted in small steps against the patcher
 
+// Whether two lists have the same words, in any order (readdir has none).
+static bool same_words(const char *a, const char *b) {
+  if (strlen(a) != strlen(b)) return false;
+  for (const char *w = b; *w; w += 17) { char x[17]; snprintf(x, sizeof(x), "%.16s", w); if (!strstr(a, x)) return false; if (strlen(w) <= 16) break; }
+  return true;
+}
+
+// The eboot's loadable segments at their addresses.
+static void load_eboot(const char *path) {
+  FILE *f = fopen(path, "rb");
+  struct { uint32_t type, flags; uint64_t off, va, pa, filesz, memsz, align; } ph;
+  uint64_t phoff;
+  uint16_t phnum;
+  assert(f && !fseek(f, 0x20, SEEK_SET) && fread(&phoff, 8, 1, f) == 1 && !fseek(f, 0x38, SEEK_SET) && fread(&phnum, 2, 1, f) == 1);
+  for (int i = 0; i < phnum; i++) {
+    assert(!fseek(f, (long)(phoff + (uint64_t)i * sizeof(ph)), SEEK_SET) && fread(&ph, sizeof(ph), 1, f) == 1);
+    if (ph.type != 1) continue;
+    assert(ph.va + ph.memsz <= (uint64_t)B->span);
+    assert(!fseek(f, (long)ph.off, SEEK_SET) && fread(at((intptr_t)ph.va), 1, ph.filesz, f) == ph.filesz);
+  }
+  fclose(f);
+}
+
 static int play(const scene_t *s) {
   S = s;
   for (size_t i = 0; i < NBUILDS; i++) if (!strcmp(BUILDS[i].version, s->version)) B = &BUILDS[i];
   assert(B);
   g_mem = mmap(NULL, (size_t)B->span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   assert(g_mem != MAP_FAILED);
-  strcpy(at(B->scheme), "https://{0}");
-  strcpy(at(B->auth_host), "https://auth.hitman.io");
-  strcpy(at(B->domain_def), "config.hitman.io");
-  for (int i = 0; i < NHOOKS; i++) { intptr_t lazy = BASE + B->stub_area - 0x2e8a + 16 * i; memcpy(at(B->got[i]), &lazy, sizeof(lazy)); }
+  const char *eboot = !strcmp(s->version, "01.043.000") ? getenv("EBOOT") : NULL;
+  if (eboot) load_eboot(eboot);
+  else {
+    strcpy(at(B->scheme), "https://{0}");
+    strcpy(at(B->auth_host), "https://auth.hitman.io");
+    strcpy(at(B->domain_def), "config.hitman.io");
+  }
+  for (int i = 0; i < NHOOKS && eboot; i++) {  // the file's slots point at their PLT entry, the loader adds the base
+    intptr_t v;
+    memcpy(&v, at(B->got[i]), sizeof(v));
+    assert(v > 0 && v < B->stub_area);
+    v += BASE;
+    memcpy(at(B->got[i]), &v, sizeof(v));
+  }
+  for (int i = 0; i < NHOOKS && !eboot; i++) { intptr_t lazy = BASE + B->stub_area - 0x2e8a + 16 * i; memcpy(at(B->got[i]), &lazy, sizeof(lazy)); }
   snprintf(g_cfg.title_id, sizeof(g_cfg.title_id), "PPSA16387,PPSA16388,PPSA02124");
   snprintf(g_cfg.patch_domain, sizeof(g_cfg.patch_domain), "127.0.0.1:8000");
   snprintf(g_cfg.psn_country, sizeof(g_cfg.psn_country), "gb");
   g_cfg.port = 8000;
   g_cfg.psn_bypass = true;
+  if (s->addons) { snprintf(g_cfg.dlc_titles, sizeof(g_cfg.dlc_titles), "PPSA01768"); addons_install(true); }
   g_now = 1000000 * 1000000LL;
   g_t0 = g_now;
   g_linker_at = g_t0;
@@ -382,6 +502,7 @@ static int play(const scene_t *s) {
     while (g_now - g_t0 < s->seen) pass(1 * MS);
     patcher_main(NULL);
   }
+  if (s->addons) addons_install(false);
   int state = rd32(B->online_state), bad = 0;
   bool connected = g_requests > 0 && state >= 38;
 #define FAIL(...) do { printf("    " __VA_ARGS__); printf("\n"); bad++; } while (0)
@@ -391,6 +512,9 @@ static int play(const scene_t *s) {
     FAIL("%s: online state %d, %u requests, sign-in window %s", connected ? "connected" : "did not connect", state, g_requests,
          *(uint8_t *)at(SIGNIN_OPEN) ? "open" : "not open");
   if (g_got_writes_linking) FAIL("%d GOT writes while the linker was still working on that page", g_got_writes_linking);
+  const char *list = B->nlabels < 40 ? "H1LEGACYSTANDARD" : s->real_works ? "H1LEGACYSTANDARD 000000000000EG05 00000H3ELUSIVE11" : "000000000000EG05 00000H3ELUSIVE11";
+  if (s->addons && !same_words(g_listed, list)) FAIL("the game's add-on list is \"%s\", not \"%s\"", g_listed, list);
+  if (strstr(g_all_log, "does not fit") || strstr(g_all_log, "do not fit") || strstr(g_all_log, "no room for")) FAIL("a stub had no room");
   if (s->log && !strstr(g_all_log, s->log)) FAIL("the log doesn't say \"%s\"", s->log);
   if (s->not_log && strstr(g_all_log, s->not_log)) FAIL("the log says \"%s\"", s->not_log);
   if (s->connects && strstr(g_all_log, "asked this server for nothing") && !s->window_closed) FAIL("a stall was reported for a start that connects");
